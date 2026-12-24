@@ -42,7 +42,7 @@ def test_plugins_are_optional_and_unknown_configuration_is_rejected(monkeypatch)
     with pytest.raises(ValueError, match="Unknown plugins"):
         PluginConfiguration(ApplicationConfig(llm=MODEL, plugins={"shell": {"enabled": True}}))
 
-    with pytest.raises(ValidationError, match="1 validation error[^:]*\napp\n"):
+    with pytest.raises(ValidationError, match=r"1 validation error[^:]*\napp\n"):
         ApplicationConfig.model_validate({"llm": MODEL, "app": {"timezone": "UTC"}})
 
     with pytest.raises(ValidationError):

@@ -22,13 +22,12 @@
 - Prioritize LLM parsing, tool-loop serialization, policy, and Notion task mapping.
 - Use fakes or mock transports for Notion writes and external model calls.
 
-Run before handoff, including documentation changes:
+Run before handoff, including documentation changes. `nix flake check` runs the tests, each formatter, each linter and the stale check of the reference:
 
 ```bash
-uv sync --locked
+nix fmt
+uv run python scripts/generate_reference.py
 uv run pytest -q
-uv run ruff check src tests
-uv run mypy src
 nix flake check --show-trace --print-build-logs
 nix build --no-link --show-trace --print-build-logs .#babu
 git diff --check
@@ -68,7 +67,10 @@ git diff --check
      Keep commands, paths and code unchanged. Use the natural word order of the target language.
 - Update `README.md` when public behavior, configuration, deployment, or validation commands change.
 - Keep implementation history outside repository documentation.
-- Read `config.example.toml` before changing configuration or setup instructions.
+- Load the `code-quality` skill before you change code.
+- Declare each setting, command and tool with a description. `docs/reference/` comes from these declarations.
+- Treat a tool description as model input. Evaluate the model after you change one.
+- Read `docs/reference/configuration.md` before changing configuration or setup instructions.
 - Read `src/babu/harness/default_preferences.md` before changing response preferences or instruction loading.
 - Preserve that file as runtime model input.
 - Read [harness execution](docs/harness.md) before changing run recovery, tool execution, or plugin contracts.

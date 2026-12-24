@@ -1,6 +1,6 @@
 [project]
 name = "babu"
-version = "0.2.0"
+version = "0.3.0"
 description = "A durable agent harness with CLI, Discord, and Notion plugins."
 license = "MIT"
 license-files = ["LICENSE"]
@@ -29,9 +29,13 @@ babu = "babu.main:main"
 [tool.ruff]
 line-length = 130
 target-version = "py313"
+# A copy from the code-quality skill. Replace it as a whole, never edit it.
+extend-exclude = ["scripts/blank-lines.py"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+# Full-width punctuation belongs to the Chinese text of prompts and fixtures.
+allowed-confusables = ["，", "：", "？", "！", "（", "）", "；"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -40,7 +44,13 @@ testpaths = ["tests"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-plugins = []
+files = ["src", "scripts/generate_reference.py"]
+
+[tool.rumdl]
+# One sentence stays on one line.
+disable = ["MD013"]
+# This file is model input: its layout is part of the prompt.
+exclude = ["src/babu/harness/default_preferences.md"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

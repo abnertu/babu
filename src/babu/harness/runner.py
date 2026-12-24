@@ -3,7 +3,9 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime
+from itertools import chain
 from uuid import uuid4
 from weakref import WeakValueDictionary
 from zoneinfo import ZoneInfo
@@ -102,10 +104,10 @@ class RunRunner:
                     # The run needs the other half for its own tool results.
                     budget = self.settings.max_context_chars // 2
                     budget -= _context_chars([*state.messages, question], self.registry.definitions())
-                    while turns and _context_chars(sum(turns, []), []) > budget:
+                    while turns and _context_chars(list(chain.from_iterable(turns)), []) > budget:
                         turns.pop(0)
 
-                    state.messages.extend(sum(turns, []))
+                    state.messages.extend(chain.from_iterable(turns))
                     state.history_length = len(state.messages)
                     state.messages.append(question)
                     await self.store.create(state)
@@ -328,10 +330,8 @@ class RunRunner:
             return await self._finish(state, RunStatus.FAILED, f"Run failed ({category}). Inspect its event trace.", sink)
         finally:
             state.elapsed_seconds = elapsed + time.monotonic() - started
-            try:
+            with suppress(RunCancelled):
                 await self.store.save(state)
-            except RunCancelled:
-                pass
 
     async def _uncertain_write(self, state: RunState) -> bool:
         if not state.pending_calls or state.cursor >= len(state.pending_calls):

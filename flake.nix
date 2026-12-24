@@ -49,8 +49,95 @@
           ]
         )
       );
+      # Ruff and mypy come from uv.lock, the other tools from nixpkgs.
+      lintTools = pkgs: [
+        pkgs.actionlint
+        pkgs.deadnix
+        pkgs.nixfmt
+        pkgs.rumdl
+        pkgs.statix
+        pkgs.taplo
+        pkgs.yamlfmt
+        pkgs.yamllint
+      ];
+
+      qualityTools = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        pkgs.writeShellApplication {
+          name = "babu-quality";
+          runtimeInputs = [
+            (pythonSets.${system}.mkVirtualEnv "babu-quality-python" workspace.deps.all)
+            pkgs.findutils
+            pkgs.git
+          ]
+          ++ lintTools pkgs;
+          text = ''
+            # Without "check", format the files and apply the safe lint fixes.
+            mode="''${1:-fix}"
+
+            # List the files of one language. A flake source has no .git directory.
+            files() {
+              local found
+              if [ -e .git ]; then
+                found="$(git ls-files -co --exclude-standard -- "$@")"
+              else
+                found="$(for pattern in "$@"; do find . -name "$pattern" -type f; done)"
+              fi
+
+              if [ -z "$found" ]; then
+                echo "babu-quality: no $* file" >&2
+                return 1
+              fi
+
+              printf '%s\n' "$found"
+            }
+
+            nix="$(files '*.nix')"
+            toml="$(files '*.toml')"
+            yaml="$(files '*.yml' '*.yaml' .yamlfmt)"
+            # Ruff and rumdl find their files, but accept an empty result.
+            files '*.py' >/dev/null
+            files '*.md' >/dev/null
+            mapfile -t nix <<<"$nix"
+            mapfile -t toml <<<"$toml"
+            mapfile -t yaml <<<"$yaml"
+
+            if [ "$mode" != check ]; then
+              python scripts/blank-lines.py --fix src tests scripts
+              # The check mode reports the findings that need a person.
+              ruff check --fix --exit-zero .
+              ruff format .
+              nixfmt "''${nix[@]}"
+              rumdl fmt .
+              taplo fmt "''${toml[@]}"
+              yamlfmt "''${yaml[@]}"
+              exit
+            fi
+
+            ruff format --no-cache --check .
+            ruff check --no-cache .
+            python scripts/blank-lines.py src tests scripts
+            nixfmt --check "''${nix[@]}"
+            statix check .
+            deadnix --fail "''${nix[@]}"
+            rumdl fmt --no-cache --check .
+            rumdl check --no-cache .
+            taplo fmt --check "''${toml[@]}"
+            taplo lint "''${toml[@]}"
+            yamlfmt -lint "''${yaml[@]}"
+            yamllint --strict "''${yaml[@]}"
+            actionlint .github/workflows/*.yml
+          '';
+        }
+      );
     in
     {
+      # `nix fmt` formats every file and applies the safe lint fixes.
+      formatter = forAllSystems (system: qualityTools.${system});
+
       packages = forAllSystems (
         system:
         let
@@ -70,6 +157,8 @@
           source = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
+              ./docs/reference
+              ./scripts
               ./src
               ./tests
               ./config.example.toml
@@ -85,11 +174,30 @@
             chmod -R u+w "$TMPDIR/source"
             cd "$TMPDIR/source"
             pytest -q
-            ruff check src tests
-            mypy src
+            mypy
+            python scripts/generate_reference.py --check
             babu check-config --config config.example.toml
             touch "$out"
           '';
+
+          quality =
+            pkgs.runCommand "babu-quality-check"
+              {
+                nativeBuildInputs = [ qualityTools.${system} ];
+              }
+              ''
+                export HOME="$TMPDIR/home"
+                cp -R ${
+                  lib.fileset.toSource {
+                    root = ./.;
+                    fileset = lib.fileset.gitTracked ./.;
+                  }
+                } "$TMPDIR/source"
+                chmod -R u+w "$TMPDIR/source"
+                cd "$TMPDIR/source"
+                babu-quality check
+                touch "$out"
+              '';
         }
       );
 
@@ -106,7 +214,8 @@
             packages = [
               environment
               pkgs.uv
-            ];
+            ]
+            ++ lintTools pkgs;
             env = {
               UV_NO_SYNC = "1";
               UV_PYTHON = pythonSet.python.interpreter;

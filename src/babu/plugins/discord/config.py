@@ -8,10 +8,14 @@ from babu.config import StrictModel
 
 
 class DiscordSettings(StrictModel):
-    enabled: bool = False
-    guild_id: Annotated[int, Field(gt=0)]
-    channel_id: Annotated[int, Field(gt=0)]
-    owner_user_ids: list[Annotated[int, Field(gt=0)]]
+    """The Discord transport."""
+
+    enabled: Annotated[bool, Field(description="Load the plugin.")] = False
+    guild_id: Annotated[int, Field(gt=0, description="Server that Babu listens to.")]
+    channel_id: Annotated[int, Field(gt=0, description="Channel that Babu listens to.")]
+    owner_user_ids: Annotated[
+        list[Annotated[int, Field(gt=0)]], Field(description="Users that can start and control runs. At least one.")
+    ]
 
     @model_validator(mode="after")
     def authorized_users(self) -> "DiscordSettings":
@@ -24,8 +28,10 @@ class DiscordSettings(StrictModel):
 
 
 class DiscordSecrets(BaseSettings):
+    """The credential of the Discord plugin."""
+
     model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
-    token: SecretStr = Field(validation_alias="DISCORD_TOKEN", min_length=1)
+    token: SecretStr = Field(validation_alias="DISCORD_TOKEN", min_length=1, description="Token of the bot.")
 
     @classmethod
     def load(cls, env_file: Path | None) -> "DiscordSecrets":

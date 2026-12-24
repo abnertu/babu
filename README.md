@@ -28,7 +28,7 @@ mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/babu"
 cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/babu/config.toml"
 ```
 
-Set `base_url` and `model` in the `[llm]` section of the configuration.
+Set `base_url` and `model` in the `[llm]` section of the configuration. Babu needs a model name that the server offers.
 The example disables both plugins, so local chat needs no Discord or Notion credentials.
 
 With Nix, the flake builds Babu and its locked dependencies for `x86_64-linux`:
@@ -50,10 +50,7 @@ uv run babu check-runtime
 uv run babu chat 'Hello' --session personal
 ```
 
-- `check-config` validates the configuration and the plugin settings.
-- `check-runtime` also checks that each enabled plugin has its credential.
-- Neither command contacts an external service.
-- `chat` calls the model and can execute enabled tools. It prints the run ID, the status and the reply.
+`chat` calls the model and can execute enabled tools. It prints the run ID, the status and the reply.
 
 Inspect your runs:
 
@@ -64,8 +61,7 @@ uv run babu show RUN_ID --events
 uv run babu show RUN_ID --receipts
 ```
 
-`runs` lists the ID, the status and the session of your 20 most recent runs.
-`show` prints the saved state of one run, its events, or its tool receipts.
+The [command reference](docs/reference/cli.md) lists each command and its options.
 
 Continue or stop a run:
 
@@ -105,13 +101,8 @@ A path that you set can start with `~`.
 Babu ignores an XDG variable that holds a relative path.
 Babu loads no `.env` file from the working directory.
 
-The `[harness]` section sets these limits:
-
-- the model calls and the tool calls of one run;
-- the execution time of a run and of one tool call;
-- the size of the input, the context and one tool result;
-- the history that a new run receives;
-- the time that an approval request stays valid.
+The [configuration reference](docs/reference/configuration.md) lists each setting with its type, default and limits.
+The context of the model server must hold `harness.max_context_chars` and `llm.max_tokens` together.
 
 `runs`, `show` and `cancel` need no model connection and no plugin credentials.
 
@@ -170,14 +161,7 @@ These commands control your own runs:
 3. Set the data source IDs in `[plugins.notion.default.tasks]` and `[plugins.notion.default.finance]`.
 4. Give the integration access to those databases and to the databases of their relations.
 
-The plugin registers these tools:
-
-- create a task, with an optional Markdown body;
-- record income or an expense;
-- list tasks;
-- query transactions;
-- search the configured data sources by title;
-- inspect a schema and its property options.
+The [tool reference](docs/reference/tools.md) lists the tools that the plugin registers.
 
 The plugin detects the properties of each database. A `properties` table overrides the detection.
 
@@ -196,13 +180,14 @@ It never loads the application configuration or plugin credentials.
 The host owns deployment and mutable files.
 A user service can use the XDG paths above, and Home Manager can generate the configuration without secrets.
 Load secrets at runtime. Keep the SQLite state in writable storage.
-Babu 0.2 does not migrate the configuration or the state of an earlier version.
+Babu does not migrate the configuration or the state of an earlier version.
 
 ## Documentation
 
 | Document | Content |
 | --- | --- |
-| [config.example.toml](config.example.toml) | The complete configuration example. |
+| [config.example.toml](config.example.toml) | A small configuration to start from. |
+| [Reference](docs/reference/) | Each setting, command and tool, generated from the code. |
 | [Harness execution](docs/harness.md) | Run recovery, approvals, stopping, and the plugin contracts. |
 | [Model evaluation](docs/evaluation.md) | Case files, reports and the review rules of the evaluator. |
 

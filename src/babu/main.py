@@ -14,30 +14,50 @@ from babu.harness.store import SessionBusyError
 from babu.plugins.cli import principal_id, progress, request
 from babu.plugins.loader import PluginConfiguration
 
+COMMANDS = {
+    "run": "Start the Discord transport.",
+    "chat": "Send one message. The model can execute the enabled tools.",
+    "check-config": "Validate the configuration. It contacts no service.",
+    "check-runtime": "Validate the configuration and the credentials of the enabled plugins. It contacts no service.",
+    "runs": "List the ID, the status and the session of your 20 most recent runs.",
+    "show": "Print the saved state of a run.",
+    "resume": "Continue a run that was interrupted or that waits for you.",
+    "cancel": "Cancel a run. Completed external actions stay.",
+}
+
 
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(prog="babu")
+    result = argparse.ArgumentParser(prog="babu", description="A personal agent harness with durable runs.")
     result.add_argument("--version", action="version", version=f"Babu {__version__}")
     commands = result.add_subparsers(dest="command", required=True)
-    for name in ("run", "chat", "check-config", "check-runtime", "runs", "show", "resume", "cancel"):
-        command = commands.add_parser(name)
-        command.add_argument("--config", type=Path, default=default_config_path())
-        command.add_argument("--env-file", type=Path)
+    for name, summary in COMMANDS.items():
+        command = commands.add_parser(name, help=summary, description=summary)
+        command.add_argument(
+            "--config",
+            type=Path,
+            default=default_config_path(),
+            help="configuration file; default: $XDG_CONFIG_HOME/babu/config.toml, or ~/.config/babu/config.toml",
+        )
+        command.add_argument(
+            "--env-file", type=Path, help="file with the plugin credentials; default: agent.env beside the default file"
+        )
         if name == "chat":
-            command.add_argument("message")
-            command.add_argument("--session", default="default")
+            command.add_argument("message", help="text for the model")
+            command.add_argument("--session", default="default", help="session that supplies the history; default: %(default)s")
 
         if name in {"show", "resume", "cancel"}:
-            command.add_argument("run_id")
+            command.add_argument("run_id", help="run ID that chat and runs print")
 
         if name == "show":
             inspection = command.add_mutually_exclusive_group()
-            inspection.add_argument("--events", action="store_true")
-            inspection.add_argument("--receipts", action="store_true")
+            inspection.add_argument("--events", action="store_true", help="print the events of the run")
+            inspection.add_argument(
+                "--receipts", action="store_true", help="print the arguments and full results of its tool calls"
+            )
 
         if name == "resume":
-            command.add_argument("--approve", action="store_true", default=None)
-            command.add_argument("--input")
+            command.add_argument("--approve", action="store_true", default=None, help="approve the saved operation")
+            command.add_argument("--input", help="answer for a run that waits for input")
 
     return result
 

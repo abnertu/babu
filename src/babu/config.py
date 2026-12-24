@@ -29,21 +29,50 @@ def default_config_path() -> Path:
 
 
 class HarnessSettings(StrictModel):
-    timezone: str = "Asia/Taipei"
-    state_dir: Path = Field(default_factory=state_directory)
-    instructions_path: Path | None = None
-    output_conversion: Literal["s2t", "s2tw", "s2hk"] | None = None
-    instructions_max_bytes: Annotated[int, Field(gt=0, le=1048576)] = 32768
-    max_model_calls: Annotated[int, Field(gt=0, le=100)] = 6
-    max_tool_calls: Annotated[int, Field(gt=0, le=100)] = 10
-    max_input_chars: Annotated[int, Field(gt=0, le=1000000)] = 16000
-    max_context_chars: Annotated[int, Field(gt=0, le=1000000)] = 48000
-    max_tool_result_bytes: Annotated[int, Field(gt=256, le=1000000)] = 32768
-    run_timeout_seconds: Annotated[float, Field(gt=0, le=3600)] = 900
-    tool_timeout_seconds: Annotated[float, Field(gt=0, le=600)] = 30
-    history_messages: Annotated[int, Field(ge=0, le=100)] = 20
-    session_ttl_seconds: Annotated[int, Field(gt=0)] = 7200
-    approval_ttl_seconds: Annotated[int, Field(gt=0)] = 600
+    """The limits and the behavior of a run."""
+
+    timezone: Annotated[str, Field(description="IANA time zone of dates and of the calendar in the prompt.")] = "Asia/Taipei"
+    state_dir: Annotated[
+        Path,
+        Field(
+            description="Directory of the SQLite state. It can start with `~`.",
+            json_schema_extra={"default_rule": "$XDG_STATE_HOME/babu, or ~/.local/state/babu"},
+        ),
+    ] = Field(default_factory=state_directory)
+    instructions_path: Annotated[
+        Path | None, Field(description="UTF-8 file that replaces the bundled response preferences. Babu reads it at startup.")
+    ] = None
+    output_conversion: Annotated[
+        Literal["s2t", "s2tw", "s2hk"] | None,
+        Field(description="OpenCC conversion for each reply sentence that contains Simplified-only characters."),
+    ] = None
+    instructions_max_bytes: Annotated[int, Field(gt=0, le=1048576, description="Size limit of the preferences file.")] = 32768
+    max_model_calls: Annotated[int, Field(gt=0, le=100, description="Model calls of one run.")] = 6
+    max_tool_calls: Annotated[int, Field(gt=0, le=100, description="Tool calls of one run.")] = 10
+    max_input_chars: Annotated[int, Field(gt=0, le=1000000, description="Size limit of one user message.")] = 16000
+    max_context_chars: Annotated[
+        int,
+        Field(
+            gt=0,
+            le=1000000,
+            description="Size limit of one model request: messages, reasoning and tool definitions. "
+            "Session history can fill half of it. Chinese text needs about 0.65 tokens per character.",
+        ),
+    ] = 48000
+    max_tool_result_bytes: Annotated[
+        int, Field(gt=256, le=1000000, description="Size limit of a tool result for the model. The receipt keeps all of it.")
+    ] = 32768
+    run_timeout_seconds: Annotated[
+        float, Field(gt=0, le=3600, description="Execution time of one run. Time that a run waits for you does not count.")
+    ] = 900
+    tool_timeout_seconds: Annotated[float, Field(gt=0, le=600, description="Execution time of one tool call.")] = 30
+    history_messages: Annotated[
+        int, Field(ge=0, le=100, description="Messages of earlier turns that a new run receives. A turn counts as two.")
+    ] = 20
+    session_ttl_seconds: Annotated[int, Field(gt=0, description="Age limit of the turns in the history.")] = 7200
+    approval_ttl_seconds: Annotated[
+        int, Field(gt=0, description="Time that an approval request stays valid. A late approval cancels the run.")
+    ] = 600
 
     @field_validator("timezone")
     @classmethod
@@ -58,17 +87,32 @@ class HarnessSettings(StrictModel):
 
 
 class LLMSettings(StrictModel):
-    base_url: HttpUrl = HttpUrl("http://127.0.0.1:8080/v1")
-    model: Annotated[str, Field(min_length=1)]
-    temperature: Annotated[float, Field(ge=0, le=2)] | None = None
-    max_tokens: Annotated[int, Field(gt=0)] = 8192
-    timeout_seconds: Annotated[float, Field(gt=0)] = 600
+    """The OpenAI-compatible model server."""
+
+    base_url: Annotated[HttpUrl, Field(description="API root of the server.")] = HttpUrl("http://127.0.0.1:8080/v1")
+    # No default: a model name goes stale when the server changes its models.
+    model: Annotated[str, Field(min_length=1, description="Model name from the `/v1/models` list of the server.")]
+    temperature: Annotated[
+        float | None, Field(ge=0, le=2, description="Sampling temperature. Without it, the server decides.")
+    ] = None
+    max_tokens: Annotated[
+        int, Field(gt=0, description="Output limit of one model call, reasoning included. The context must have room for it.")
+    ] = 8192
+    timeout_seconds: Annotated[
+        float, Field(gt=0, description="Time limit of one model call. The first call can also wait for the model to load.")
+    ] = 600
 
 
 class ApplicationConfig(StrictModel):
-    harness: HarnessSettings = Field(default_factory=HarnessSettings)
-    llm: LLMSettings
-    plugins: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    """The configuration file."""
+
+    harness: Annotated[HarnessSettings, Field(description="Limits and behavior of a run.")] = Field(
+        default_factory=HarnessSettings
+    )
+    llm: Annotated[LLMSettings, Field(description="Model server.")]
+    plugins: Annotated[dict[str, dict[str, Any]], Field(description="Settings of each plugin, by its name.")] = Field(
+        default_factory=dict
+    )
 
     @model_validator(mode="before")
     @classmethod

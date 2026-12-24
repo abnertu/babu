@@ -81,9 +81,9 @@ def tool_parameters(schema: dict[str, Any]) -> dict[str, Any]:
                     properties[name] = field = merge(nonnull[0], outer) if len(nonnull) == 1 else outer | {"anyOf": nonnull}
 
             alternatives = field.get("anyOf", [])
-            if alternatives and all(branch.get("type") == alternatives[0].get("type") for branch in alternatives):
-                if alternatives[0].get("type") is not None:
-                    field["type"] = alternatives[0]["type"]
+            kind = alternatives[0].get("type") if alternatives else None
+            if kind is not None and all(branch.get("type") == kind for branch in alternatives):
+                field["type"] = kind
 
         return result
 

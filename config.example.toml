@@ -1,12 +1,12 @@
 # docs/reference/configuration.md lists each setting with its default and its limits.
 
 [llm]
-base_url = "http://127.0.0.1:8080/v1"
+# base_url = "http://127.0.0.1:8080/v1"
 # A name from the /v1/models list of your server.
 model = "Qwen4-35B-A3B"
 
 [harness]
-timezone = "Asia/Taipei"
+# timezone = "Asia/Taipei"
 # instructions_path = "~/.config/babu/instructions.md"
 # output_conversion = "s2tw"
 

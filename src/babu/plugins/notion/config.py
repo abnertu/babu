@@ -8,22 +8,39 @@ from babu.config import StrictModel
 
 
 class NotionDatabaseSettings(StrictModel):
-    data_source_id: Annotated[str, Field(min_length=1)]
-    properties: dict[str, str] = Field(default_factory=dict)
+    """One Notion data source."""
+
+    data_source_id: Annotated[str, Field(min_length=1, description="ID of the data source.")]
+    properties: Annotated[
+        dict[str, str], Field(description="Property names that override the detection, by the argument that they hold.")
+    ] = Field(default_factory=dict)
 
 
 class NotionUserDatabases(StrictModel):
-    tasks: NotionDatabaseSettings
-    finance: NotionDatabaseSettings
-    projects: NotionDatabaseSettings | None = None
-    categories: NotionDatabaseSettings | None = None
-    accounts: NotionDatabaseSettings | None = None
+    """The data sources of one principal."""
+
+    tasks: Annotated[NotionDatabaseSettings, Field(description="Tasks.")]
+    finance: Annotated[NotionDatabaseSettings, Field(description="Transactions.")]
+    projects: Annotated[
+        NotionDatabaseSettings | None, Field(description="Projects. Without it, the relation of the tasks decides.")
+    ] = None
+    categories: Annotated[
+        NotionDatabaseSettings | None, Field(description="Categories. Without it, the relation of the transactions decides.")
+    ] = None
+    accounts: Annotated[
+        NotionDatabaseSettings | None, Field(description="Accounts. Without it, the relation of the transactions decides.")
+    ] = None
 
 
 class NotionSettings(StrictModel):
-    enabled: bool = False
-    default: NotionUserDatabases | None = None
-    users: dict[str, NotionUserDatabases] = Field(default_factory=dict)
+    """The Notion plugin."""
+
+    enabled: Annotated[bool, Field(description="Load the plugin. It then needs `default` or `users`.")] = False
+    default: Annotated[NotionUserDatabases | None, Field(description="Data sources of each principal without its own.")] = None
+    users: Annotated[
+        dict[str, NotionUserDatabases],
+        Field(description="Data sources of one principal, by `discord:<user-id>` or `local:<unix-uid>`."),
+    ] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def require_databases(self) -> "NotionSettings":
@@ -41,8 +58,10 @@ class NotionSettings(StrictModel):
 
 
 class NotionSecrets(BaseSettings):
+    """The credential of the Notion plugin."""
+
     model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
-    token: SecretStr = Field(validation_alias="NOTION_TOKEN", min_length=1)
+    token: SecretStr = Field(validation_alias="NOTION_TOKEN", min_length=1, description="Token of the integration.")
 
     @classmethod
     def load(cls, env_file: Path | None) -> "NotionSecrets":
