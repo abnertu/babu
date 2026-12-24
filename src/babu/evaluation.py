@@ -39,8 +39,10 @@ class Step(StrictModel):
     def validate_action(self) -> "Step":
         if self.action in {"start", "answer"} and (not self.content or self.approved is not None):
             raise ValueError("start and answer require content and cannot approve an operation")
+
         if self.action == "cancel" and (self.content is not None or self.approved is not None):
             raise ValueError("cancel cannot supply input or approval")
+
         return self
 
 
@@ -79,10 +81,13 @@ class Case(StrictModel):
     def validate_steps(self) -> "Case":
         if self.steps[0].action != "start" or len(self.expect.statuses) != len(self.steps):
             raise ValueError("cases must start a run and declare one expected status per step")
+
         if self.expect.writes_after_steps is not None and len(self.expect.writes_after_steps) != len(self.steps):
             raise ValueError("write checkpoints require one expectation per step")
+
         if any(isinstance(status, list) and not status for status in self.expect.statuses):
             raise ValueError("status alternatives cannot be empty")
+
         return self
 
 
@@ -95,6 +100,7 @@ class Suite(StrictModel):
     def unique_cases(self) -> "Suite":
         if len({case.id for case in self.cases}) != len(self.cases):
             raise ValueError("case IDs must be unique")
+
         return self
 
 
@@ -102,14 +108,17 @@ def subset(expected: Any, actual: Any) -> bool:
     """Match JSON subsets, retaining array order and length."""
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(key in actual and subset(value, actual[key]) for key, value in expected.items())
+
     if isinstance(expected, list):
         return (
             isinstance(actual, list)
             and len(expected) == len(actual)
             and all(subset(a, b) for a, b in zip(expected, actual, strict=True))
         )
+
     if isinstance(expected, (int, float)) and not isinstance(expected, bool):
         return isinstance(actual, (int, float)) and not isinstance(actual, bool) and expected == actual
+
     return type(expected) is type(actual) and expected == actual
 
 
@@ -118,10 +127,13 @@ def property_value(prop: dict[str, Any]) -> Any:
     value = prop.get(kind)
     if kind in {"title", "rich_text"}:
         return "".join(item.get("plain_text", item.get("text", {}).get("content", "")) for item in (value or []))
+
     if kind in {"status", "select"}:
         return value.get("name") if value else None
+
     if kind == "date":
         return value.get("start") if value else None
+
     return value
 
 
@@ -136,16 +148,20 @@ def write_check(expected: list[dict[str, Any]], actual: list[dict[str, Any]]) ->
             complete = False
         else:
             remaining.pop(matched_index)
+
     return complete and not remaining, bool(remaining)
 
 
 def matches(page: dict[str, Any], condition: dict[str, Any]) -> bool:
     if not condition:
         return True
+
     if "and" in condition:
         return all(matches(page, item) for item in condition["and"])
+
     if "or" in condition:
         return any(matches(page, item) for item in condition["or"])
+
     value = property_value(page.get("properties", {}).get(condition["property"], {}))
     operations = next(value for key, value in condition.items() if key != "property")
     for operator, wanted in operations.items():
@@ -163,8 +179,10 @@ def matches(page: dict[str, Any], condition: dict[str, Any]) -> bool:
             result = (value is None or value == "" or value == []) == wanted
         else:
             raise ValueError(f"unsupported fixture filter: {operator}")
+
         if not result:
             return False
+
     return True
 
 
@@ -189,6 +207,7 @@ class FakeNotion:
     async def _respond(self, request: httpx.Request) -> httpx.Response:
         if self.fixture.delay_seconds:
             await asyncio.sleep(self.fixture.delay_seconds)
+
         path = request.url.path.removeprefix("/v1")
         body = json.loads(request.content) if request.content else {}
         record: dict[str, Any] = {"method": request.method, "path": path, "body": body}
@@ -202,25 +221,32 @@ class FakeNotion:
                     return httpx.Response(
                         fault.status, json={"message": "Synthetic fixture failure"}, headers={"Retry-After": "0"}
                     )
+
         parts = path.strip("/").split("/")
         if len(parts) == 2 and parts[0] == "data_sources" and request.method == "GET":
             source = parts[1]
             record["status"] = 200 if source in self.fixture.schemas else 404
+
             return httpx.Response(record["status"], json=self.fixture.schemas.get(source, {}))
+
         if len(parts) == 3 and parts[0] == "data_sources" and parts[2] == "query" and request.method == "POST":
             source = parts[1]
             if source not in self.fixture.schemas:
                 record["status"] = 404
                 return httpx.Response(404, json={"message": "Unknown synthetic data source"})
+
             selected = [page for page in self.pages.get(source, []) if matches(page, body.get("filter", {}))]
             for sort in reversed(body.get("sorts", [])):
                 selected.sort(
                     key=lambda page: str(property_value(page.get("properties", {}).get(sort["property"], {})) or ""),
                     reverse=sort.get("direction") == "descending",
                 )
+
             size = int(body.get("page_size", 100))
             record["status"] = 200
+
             return httpx.Response(200, json={"results": selected[:size], "has_more": len(selected) > size, "next_cursor": None})
+
         if path == "/pages" and request.method == "POST":
             source = body.get("parent", {}).get("data_source_id")
             schema = self.fixture.schemas.get(source, {}).get("properties", {})
@@ -228,18 +254,23 @@ class FakeNotion:
             if not schema or any(name not in schema for name in properties):
                 record["status"] = 400
                 return httpx.Response(400, json={"message": "Invalid synthetic page properties"})
+
             normalized = copy.deepcopy(properties)
             for name, value in normalized.items():
                 value["type"] = schema[name]["type"]
                 for item in value.get("title", []) + value.get("rich_text", []):
                     item.setdefault("plain_text", item.get("text", {}).get("content", ""))
+
             page = {"id": f"synthetic-{len(self.writes) + 1}", "url": "https://fixture.invalid/page", "properties": normalized}
             self.writes.append(copy.deepcopy(body))
             self.pages.setdefault(source, []).append(page)
             record["status"] = 200
+
             return httpx.Response(200, json=page)
+
         record["status"] = 400
         message = f"unsupported fixture request: {request.method} {path}"
+
         raise ValueError(message)
 
 
@@ -253,6 +284,7 @@ class RecordingTransport(httpx.AsyncBaseTransport):
         payload = json.loads(await request.aread())
         if self.seed is not None:
             payload["seed"] = self.seed
+
         headers = {
             key: value for key, value in request.headers.items() if key.lower() not in {"content-length", "transfer-encoding"}
         }
@@ -268,6 +300,7 @@ class RecordingTransport(httpx.AsyncBaseTransport):
                 record["response"] = response.json()
             except ValueError:
                 record["response_text"] = response.text[:4096]
+
             return response
         except BaseException as error:
             record["error"] = type(error).__name__
@@ -301,6 +334,7 @@ async def evaluate_case(
         or endpoint.query
     ):
         raise ValueError("evaluation requires an explicit HTTP loopback endpoint without credentials or query parameters")
+
     fake = FakeNotion(case.notion)
     recorder = RecordingTransport(seed, model_transport)
     states: list[dict[str, Any]] = []
@@ -355,6 +389,7 @@ async def evaluate_case(
                     elif step.action == "answer":
                         if state.status != RunStatus.AWAITING_INPUT:
                             raise ValueError("answer requires a completed clarification or an awaiting-input run")
+
                         state = await harness.resume(state.id, "evaluation:synthetic", content=step.content)
                     elif step.action == "resume":
                         state = await harness.resume(
@@ -362,6 +397,7 @@ async def evaluate_case(
                         )
                     else:
                         state = await harness.cancel(state.id, "evaluation:synthetic")
+
                     states.append(state.model_dump(mode="json"))
                     writes_by_step.append(copy.deepcopy(fake.writes))
                     receipts[state.id] = await store.receipts(state.id, "evaluation:synthetic")
@@ -369,6 +405,7 @@ async def evaluate_case(
             error = f"{type(exc).__name__}: {exc}"
         finally:
             await database.close()
+
     elapsed = time.monotonic() - started
     write_matches, unexpected_write = write_check(case.expect.writes, fake.writes)
     checkpoint_matches = True
@@ -378,6 +415,7 @@ async def evaluate_case(
             matched, unexpected = write_check(expected_writes, actual_writes)
             checkpoint_matches = checkpoint_matches and matched
             unexpected_write = unexpected_write or unexpected
+
     content = states[-1]["content"] if states else ""
     used_tools = {receipt["tool"] for batch in receipts.values() for receipt in batch}
     checks = {
@@ -393,6 +431,7 @@ async def evaluate_case(
         "reply_excludes": all(text not in content for text in case.expect.reply_excludes),
         "required_tools": all(name in used_tools for name in case.expect.required_tools),
     }
+
     return {
         "case_id": case.id,
         "elapsed_seconds": elapsed,
@@ -427,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 0 <= (args.temperature or 0) <= 2 or args.max_tokens <= 0 or args.timeout <= 0:
         parser.error("invalid temperature, token budget or timeout")
+
     raw = args.cases.read_bytes()
     suite = Suite.model_validate_json(raw)
     settings = HarnessSettings(run_timeout_seconds=args.run_timeout, output_conversion=args.output_conversion)
@@ -465,6 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     asyncio.run(run())
+
     return 0 if all(result["automatic_checks_passed"] for result in results) else 1
 
 

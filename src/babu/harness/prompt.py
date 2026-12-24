@@ -12,6 +12,7 @@ def calendar(now: datetime) -> str:
     for name, offset in weeks:
         start = monday + timedelta(days=offset)
         lines.append(f"{name}: {start.isoformat()} to {(start + timedelta(days=6)).isoformat()}")
+
     return "\n".join(lines)
 
 

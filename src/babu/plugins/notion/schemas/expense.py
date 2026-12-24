@@ -30,6 +30,7 @@ class AddExpenseArgs(StrictModel):
         value = value.strip()
         if not value:
             raise ValueError("title must not be empty")
+
         return value
 
 

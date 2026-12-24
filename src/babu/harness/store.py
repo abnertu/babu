@@ -29,6 +29,7 @@ class RunStore:
         state.status = RunStatus(row.status)
         if state.status == RunStatus.CANCELLED:
             state.content = "Run cancelled. Already completed external actions are preserved."
+
         return state
 
     async def get(self, run_id: str, principal_id: str) -> RunState:
@@ -36,6 +37,7 @@ class RunStore:
             row = await session.get(RunRecord, run_id)
             if row is None or row.principal_id != principal_id:
                 raise ValueError("Run not found")
+
             return self._state(row)
 
     async def by_event(self, source: str, event_id: str, principal_id: str) -> RunState | None:
@@ -50,8 +52,10 @@ class RunStore:
             ).scalar_one_or_none()
             if row is None:
                 return None
+
             if row.principal_id != principal_id:
                 raise ValueError("Event belongs to another principal")
+
             return self._state(row)
 
     async def create(self, state: RunState) -> None:
@@ -89,6 +93,7 @@ class RunStore:
         state = await self.get(run_id, principal_id)
         if state.status in {RunStatus.COMPLETED, RunStatus.PARTIAL, RunStatus.FAILED, RunStatus.EXHAUSTED}:
             return state
+
         async with self.database.session() as session:
             await session.execute(
                 update(RunRecord)
@@ -99,6 +104,7 @@ class RunStore:
                 .values(status=RunStatus.CANCELLED, updated_at=time.time())
             )
             await session.commit()
+
         return await self.get(run_id, principal_id)
 
     async def list_runs(self, principal_id: str, limit: int = 20) -> list[RunState]:
@@ -120,6 +126,7 @@ class RunStore:
     async def history(self, principal_id: str, session_id: str, ttl: int, limit: int) -> list[RunState]:
         if not limit:
             return []
+
         async with self.database.session() as session:
             rows = (
                 (
@@ -147,6 +154,7 @@ class RunStore:
             )
             session.add(row)
             await session.commit()
+
             return RunEvent(sequence=row.sequence, run_id=run_id, kind=kind, created_at=row.created_at, data=data or {})
 
     async def events(self, run_id: str, principal_id: str) -> list[RunEvent]:
@@ -169,6 +177,7 @@ class RunStore:
             row = await session.get(ExecutionRecord, operation_id)
             if row is None:
                 return None
+
             return row.status, ToolResult.model_validate_json(row.result_json) if row.result_json else None, row.writes
 
     async def begin_execution(
@@ -252,6 +261,7 @@ class RunStore:
             await session.commit()
             if result.rowcount != 1:  # type: ignore[attr-defined]
                 raise SessionBusyError("Session is active in another process; retry after its lease expires")
+
         return owner
 
     async def release(self, owner: str) -> None:

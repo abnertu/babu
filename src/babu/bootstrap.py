@@ -40,6 +40,7 @@ async def open_harness(config: ApplicationConfig, env_file: Path | None = None) 
             plugin = NotionPlugin(plugins.notion, NotionClient(token.get_secret_value()))
             stack.push_async_callback(plugin.close)
             plugin.register(registry)
+
         llm = LLMClient(
             str(config.llm.base_url), config.llm.model, config.llm.temperature, config.llm.max_tokens, config.llm.timeout_seconds
         )
@@ -48,4 +49,5 @@ async def open_harness(config: ApplicationConfig, env_file: Path | None = None) 
         raw = path.read_bytes()
         if len(raw) > settings.instructions_max_bytes:
             raise ValueError("Instructions exceed configured size limit")
+
         yield RunRunner(llm, registry, ToolExecutor(registry, Policy()), store, settings, raw.decode("utf-8"))

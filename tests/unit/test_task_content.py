@@ -12,6 +12,7 @@ class FakeNotion:
     async def create_page(self, data_source_id, properties, children=None):
         self.properties = properties
         self.children = children
+
         return {"id": "page-id"}
 
 
@@ -114,8 +115,10 @@ async def test_task_auto_detects_schema_and_accepts_string_project():
                         },
                     }
                 }
+
             if data_source_id == "projects-auto":
                 return {"properties": {"專案名稱": {"type": "title"}}}
+
             return {"properties": {}}
 
     notion = SchemaNotion()

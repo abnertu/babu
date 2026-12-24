@@ -50,6 +50,7 @@ async def database(tmp_path):
 def runner(db, llm, handler, risk=ToolRisk.WRITE_SAFE, store=None, **limits):
     registry = ToolRegistry()
     registry.register(RegisteredTool("task", "Create task", Args, handler, risk))
+
     return RunRunner(llm, registry, ToolExecutor(registry, Policy()), store or RunStore(db), HarnessSettings(**limits))
 
 
@@ -72,6 +73,7 @@ async def test_successful_receipt_survives_restart_and_duplicate_delivery(databa
     first = runner(database, llm, handler, store=CrashAfterReceipt(database))
     with pytest.raises(asyncio.CancelledError):
         await first.start(request())
+
     # Reopen SQLite and reconstruct the runner, keeping no runtime checkpoint in memory.
     reopened = Database(str(database.engine.url))
     try:
@@ -97,12 +99,14 @@ async def test_interrupted_write_is_not_repeated_without_a_receipt(database):
     async def handler(args, context):
         nonlocal attempts
         attempts += 1
+
         raise asyncio.CancelledError
 
     llm = ScriptedLLM([call()])
     first = runner(database, llm, handler)
     with pytest.raises(asyncio.CancelledError):
         await first.start(request())
+
     restored = runner(database, llm, handler)
     result = await restored.start(request())
     assert result.status == RunStatus.OUTCOME_UNKNOWN
@@ -126,6 +130,7 @@ async def test_approval_is_bound_to_principal_and_saved_operation(database):
     assert executed == []
     with pytest.raises(ValueError, match="not found"):
         await harness.resume(pending.id, "local:2", approved=True)
+
     restored = runner(database, llm, handler, ToolRisk.WRITE_SENSITIVE)
     complete = await restored.resume(pending.id, "local:1", approved=True)
     assert complete.status == RunStatus.COMPLETED
@@ -178,7 +183,9 @@ async def test_clarification_resumes_without_executing_rest_of_batch(database):
     async def handler(args, context):
         if args.title == "ambiguous":
             return ToolResult.fail("AMBIGUOUS", "Which account?", requires_input=True)
+
         executed.append(args.title)
+
         return ToolResult.ok()
 
     response = call("ambiguous")
@@ -201,6 +208,7 @@ async def test_session_lease_excludes_other_processes_and_allows_stale_recovery(
     owner = await store.acquire("local:1", "session", 60)
     with pytest.raises(SessionBusyError):
         await RunStore(database).acquire("local:1", "session", 60)
+
     await store.release(owner)
     await store.acquire("local:1", "session", -1)
     recovered = await store.acquire("local:1", "session", 60)
@@ -215,6 +223,7 @@ async def test_cancellation_cannot_be_undone_by_inflight_model_response(database
         async def chat(self, messages, tools):
             entered.set()
             await release.wait()
+
             return AssistantResponse(content="Must not win")
 
     async def handler(args, context):
@@ -270,6 +279,7 @@ async def test_same_session_requests_are_serialized_and_share_completed_history(
             if len(histories) == 1:
                 entered.set()
                 await release.wait()
+
             return AssistantResponse(content=f"reply {len(histories)}")
 
     async def handler(args, context):
@@ -311,6 +321,7 @@ async def test_plugin_removal_cannot_reclassify_interrupted_write_as_read(databa
     original = runner(database, ScriptedLLM([call()]), handler)
     with pytest.raises(asyncio.CancelledError):
         await original.start(request())
+
     state = (await original.store.list_runs("local:1"))[0]
     empty = ToolRegistry()
     changed = RunRunner(ScriptedLLM([]), empty, ToolExecutor(empty, Policy()), RunStore(database), HarnessSettings())
@@ -348,6 +359,7 @@ async def test_cancellation_does_not_replace_concurrent_completion(database):
                 self.completed = True
                 late = state.model_copy(update={"status": RunStatus.COMPLETED, "content": "Already done"})
                 await self.save(late)
+
             return state
 
     state = RunState(id="fixture-run", request=request())
@@ -425,6 +437,7 @@ async def test_server_size_limit_exhausts_the_run_and_keeps_receipts(database):
         async def chat(self, messages, tools):
             if not self.responses:
                 raise LLMLimitReached("Context size limit reached.")
+
             return await super().chat(messages, tools)
 
     async def handler(args, context):

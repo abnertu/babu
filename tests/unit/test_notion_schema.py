@@ -12,6 +12,7 @@ class FakeClient:
         self.call_count += 1
         if data_source_id in self.schemas:
             return self.schemas[data_source_id]
+
         raise ValueError(f"Unknown data source: {data_source_id}")
 
 
@@ -162,6 +163,7 @@ async def test_get_property_options_and_summary():
                     {"id": "c1", "properties": {"名稱": {"type": "title", "title": [{"plain_text": "餐飲"}]}}},
                     {"id": "c2", "properties": {"名稱": {"type": "title", "title": [{"plain_text": "娛樂"}]}}},
                 ]
+
             return []
 
     schemas = {

@@ -29,12 +29,14 @@ class NotionSettings(StrictModel):
     def require_databases(self) -> "NotionSettings":
         if self.enabled and self.default is None and not self.users:
             raise ValueError("Enabled Notion plugin requires default databases or per-principal databases")
+
         return self
 
     def get_for_user(self, principal_id: str) -> NotionUserDatabases:
         result = self.users.get(principal_id, self.default)
         if result is None:
             raise ValueError("No Notion databases configured for this principal")
+
         return result
 
 

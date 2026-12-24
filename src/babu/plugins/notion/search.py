@@ -23,8 +23,10 @@ class NotionSearchService:
     async def _resolve_source(self, alias: str) -> tuple[str, str | None] | None:
         if alias in self.sources:
             return self.sources[alias]
+
         if not self.schema_cache:
             return None
+
         tasks_ds = self.sources.get("tasks", (None,))[0]
         finance_ds = self.sources.get("transactions", (None,))[0]
         if alias == "categories" and finance_ds:
@@ -32,16 +34,19 @@ class NotionSearchService:
             if target_ds:
                 self.sources["categories"] = (target_ds, None)
                 return self.sources["categories"]
+
         if alias == "accounts" and finance_ds:
             target_ds = await self.schema_cache.get_relation_target_data_source_id(finance_ds, "Account")
             if target_ds:
                 self.sources["accounts"] = (target_ds, None)
                 return self.sources["accounts"]
+
         if alias == "projects" and tasks_ds:
             target_ds = await self.schema_cache.get_relation_target_data_source_id(tasks_ds, "Project")
             if target_ds:
                 self.sources["projects"] = (target_ds, None)
                 return self.sources["projects"]
+
         return None
 
     async def search(self, args: SearchNotionArgs) -> ToolResult:
@@ -51,16 +56,20 @@ class NotionSearchService:
         else:
             for rel_alias in ("categories", "accounts", "projects"):
                 await self._resolve_source(rel_alias)
+
             aliases = list(self.sources)
+
         results: list[dict[str, object]] = []
         try:
             for alias in aliases:
                 source_info = await self._resolve_source(alias)
                 if not source_info:
                     continue
+
                 data_source_id, title_property = source_info
                 if not title_property and self.schema_cache:
                     title_property = await self.schema_cache.get_title_property_name(data_source_id)
+
                 prop_name = title_property or "title"
                 pages = await self.client.query_data_source(
                     data_source_id,
@@ -75,6 +84,7 @@ class NotionSearchService:
                     results.append({"database": alias, "id": page.get("id", ""), "title": title, "url": page.get("url", "")})
                     if len(results) >= args.limit:
                         return ToolResult.ok({"results": results, "count": len(results)})
+
             return ToolResult.ok({"results": results, "count": len(results)})
         except NotionError as exc:
             return exc.result()

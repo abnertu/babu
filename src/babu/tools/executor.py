@@ -24,11 +24,14 @@ class ToolExecutor:
             return ToolResult.fail("UNKNOWN_TOOL", f"Unknown tool: {name}")
         except ValidationError:
             return ToolResult.fail("INVALID_ARGUMENTS", "Tool arguments do not match its schema", requires_input=True)
+
         decision = self.policy.evaluate(tool)
         if not decision.allowed:
             return ToolResult.fail("POLICY_DENIED", decision.reason or "Operation denied")
+
         if decision.requires_confirmation and not confirmed:
             return ToolResult.fail("CONFIRMATION_REQUIRED", "This operation requires confirmation")
+
         try:
             return ToolResult.model_validate(await tool.handler(args, context))
         except Exception:

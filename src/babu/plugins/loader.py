@@ -12,6 +12,7 @@ class PluginConfiguration:
         unknown = config.plugins.keys() - {"discord", "notion"}
         if unknown:
             raise ValueError(f"Unknown plugins: {', '.join(sorted(unknown))}")
+
         self.discord: DiscordSettings | None = None
         self.notion: NotionSettings | None = None
         for name, raw in config.plugins.items():
@@ -20,7 +21,9 @@ class PluginConfiguration:
                 if set(raw) - {"enabled"}:
                     model = DiscordSettings if name == "discord" else NotionSettings
                     model.model_validate(raw)
+
                 continue
+
             if name == "discord":
                 self.discord = DiscordSettings.model_validate(raw)
             else:
@@ -29,5 +32,6 @@ class PluginConfiguration:
     def check_secrets(self, env_file: Path | None) -> None:
         if self.discord and self.discord.enabled:
             DiscordSecrets.load(env_file)
+
         if self.notion and self.notion.enabled:
             NotionSecrets.load(env_file)

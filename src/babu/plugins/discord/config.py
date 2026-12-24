@@ -17,7 +17,9 @@ class DiscordSettings(StrictModel):
     def authorized_users(self) -> "DiscordSettings":
         if not self.owner_user_ids:
             raise ValueError("At least one authorized Discord user is required")
+
         self.owner_user_ids = list(dict.fromkeys(self.owner_user_ids))
+
         return self
 
 

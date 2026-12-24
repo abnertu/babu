@@ -54,7 +54,9 @@ def _create_user_services(
     ):
         if source:
             sources[alias] = (source.data_source_id, source.properties.get("title"))
+
     search = NotionSearchService(notion, sources, schema_cache=schema_cache)
+
     return tasks, finance, search
 
 
@@ -77,6 +79,7 @@ class NotionPlugin:
                 self.settings.get_for_user(principal),
                 self.schema_cache,
             )
+
         return self._services[principal]
 
     def register(self, registry: ToolRegistry) -> None:
@@ -174,14 +177,18 @@ class NotionPlugin:
                 key = {"categories": "category", "accounts": "account", "projects": "project"}[alias]
                 if properties.get(key):
                     data_source_id = await self.schema_cache.get_relation_target_data_source_id(parent_id, properties[key])
+
             if not data_source_id:
                 # An answer, not a failure: a failure would stop the run for a detail that the user cannot supply.
                 return ToolResult.ok({"error": f"No data source is configured for '{alias}'. Continue without it."})
+
             if args.property:
                 return ToolResult.ok(await self.schema_cache.get_property_options(data_source_id, args.property))
+
             if alias in {"categories", "accounts", "projects"}:
                 options = await self.schema_cache.get_relation_options(data_source_id)
                 return ToolResult.ok({"database": alias, "options": [item["name"] for item in options]})
+
             return ToolResult.ok(await self.schema_cache.get_database_summary(data_source_id))
         except NotionError as exc:
             return ToolResult.fail(exc.code, str(exc))

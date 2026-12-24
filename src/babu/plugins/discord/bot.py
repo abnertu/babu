@@ -30,6 +30,7 @@ class DiscordPlugin(commands.Bot):
     async def on_message(self, message: Any) -> None:
         if not self.authorizer.allows(message) or not message.content.strip():
             return
+
         principal = f"discord:{message.author.id}"
         session_id = f"{message.guild.id}:{message.channel.id}"
         upload: asyncio.Task[Any] | None = None
@@ -60,18 +61,21 @@ class DiscordPlugin(commands.Bot):
                             ),
                             show_event,
                         )
+
                 text = render_run(state)
             except (ValueError, RuntimeError, SessionBusyError) as exc:
                 text = str(exc)
             except Exception:
                 logger.warning("discord_request_failed")
                 text = "Request failed. Check the run trace."
+
             chunks = [text[index : index + 1900] for index in range(0, len(text), 1900)]
             if upload is not None:
                 # _replace_thinking owns the upload from here; finally must not abandon it.
                 pending, upload = upload, None
                 if await self._replace_thinking(pending, chunks[0]):
                     chunks = chunks[1:]
+
             for chunk in chunks:
                 await message.channel.send(chunk)
         finally:
@@ -81,8 +85,10 @@ class DiscordPlugin(commands.Bot):
     async def _replace_thinking(self, upload: asyncio.Task[Any], content: str) -> bool:
         if not await self._settle(upload):
             return False
+
         status_message = upload.result()
         edit = asyncio.ensure_future(status_message.edit(content=content, attachments=[]))
+
         return await self._settle(edit, status_message)
 
     async def _settle(self, request: asyncio.Future[Any], target: Any = None) -> bool:
@@ -93,11 +99,14 @@ class DiscordPlugin(commands.Bot):
         except asyncio.CancelledError:
             self._abandon(request, target)
             raise
+
         if not request.done():
             self._abandon(request, target)
+
         if not request.done() or request.cancelled() or request.exception() is not None:
             logger.warning("discord_thinking_failed")
             return False
+
         return True
 
     def _abandon(self, request: asyncio.Future[Any], target: Any = None) -> None:
@@ -106,10 +115,12 @@ class DiscordPlugin(commands.Bot):
         def cleanup(done: asyncio.Future[Any]) -> None:
             if done.cancelled():
                 return
+
             if done.exception() is not None:
                 logger.warning("discord_thinking_failed")
                 if target is None:
                     return
+
             delete = asyncio.create_task((target or done.result()).delete())
             self._cleanups.add(delete)
             delete.add_done_callback(finish)
@@ -125,15 +136,21 @@ class DiscordPlugin(commands.Bot):
         parts = text.split(maxsplit=2)
         if len(parts) < 2:
             raise ValueError("Use !babu show/resume/approve/cancel <run-id>, or !babu answer <run-id> <details>.")
+
         action, run_id = parts[:2]
         if action == "show":
             return await self.harness.store.get(run_id, principal)
+
         if action == "cancel":
             return await self.harness.cancel(run_id, principal)
+
         if action == "approve":
             return await self.harness.resume(run_id, principal, approved=True, sink=sink)
+
         if action == "answer" and len(parts) == 3:
             return await self.harness.resume(run_id, principal, content=parts[2], sink=sink)
+
         if action == "resume":
             return await self.harness.resume(run_id, principal, sink=sink)
+
         raise ValueError("Unknown Babu command")

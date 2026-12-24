@@ -54,6 +54,7 @@ class LLMClient:
         if tools:
             payload["tools"] = [{"type": "function", "function": tool.model_dump()} for tool in tools]
             payload["tool_choice"] = "auto"
+
         try:
             response = await self._client.post(f"{self.base_url}/chat/completions", json=payload)
             if response.status_code == httpx.codes.BAD_REQUEST and _exceeds_context(response):
@@ -64,6 +65,7 @@ class LLMClient:
         except (httpx.HTTPError, ValueError) as exc:
             status = f" HTTP {response.status_code}" if "response" in locals() else ""
             raise LLMUnavailable(f"LLM request failed:{status} ({type(exc).__name__})") from exc
+
         try:
             choice = body["choices"][0]
             if choice.get("finish_reason") == "length":
@@ -83,11 +85,13 @@ class LLMClient:
             ]
             if any(not call.id or not call.name for call in calls) or len({call.id for call in calls}) != len(calls):
                 raise ValueError("Invalid tool call identifiers")
+
             result = AssistantResponse(
                 content=message.get("content"), reasoning_content=message.get("reasoning_content"), tool_calls=calls
             )
         except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
             raise LLMUnavailable(f"LLM returned malformed tool arguments ({type(exc).__name__})") from exc
+
         return result
 
 
@@ -102,9 +106,11 @@ def _exceeds_context(response: httpx.Response) -> bool:
 def _parse_arguments(value: str | dict[str, object]) -> dict[str, object]:
     if isinstance(value, dict):
         return value
+
     import json
 
     parsed = json.loads(value)
     if not isinstance(parsed, dict):
         raise ValueError("tool arguments must be an object")
+
     return parsed

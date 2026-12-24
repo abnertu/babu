@@ -42,8 +42,10 @@ class FinanceService:
     async def _get_properties(self) -> dict[str, str]:
         if self.schema_cache:
             return await self.schema_cache.resolve_finance_properties(self.data_source_id, self.properties)
+
         fallback = {"title": "Item Name", "amount": "Amount", "date": "Date"}
         fallback.update(self.properties)
+
         return fallback
 
     async def add(self, args: AddExpenseArgs, external_id: str | None = None) -> ToolResult:
@@ -65,6 +67,7 @@ class FinanceService:
                 cat_target_id = self.category_data_source_id
                 if not cat_target_id and self.schema_cache:
                     cat_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, p["category"])
+
                 if cat_target_id and self.resolver:
                     cat_title = (
                         await self.schema_cache.get_title_property_name(cat_target_id) if self.schema_cache else "Category Name"
@@ -78,6 +81,7 @@ class FinanceService:
                 acc_target_id = self.account_data_source_id
                 if not acc_target_id and self.schema_cache:
                     acc_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, p["account"])
+
                 if acc_target_id and self.resolver:
                     acc_title = (
                         await self.schema_cache.get_title_property_name(acc_target_id) if self.schema_cache else "Account Name"
@@ -91,6 +95,7 @@ class FinanceService:
                 from .mapping import rich_text_property
 
                 properties.update(rich_text_property(p["external_id"], external_id))
+
             page = await self.client.create_page(self.data_source_id, properties)
             data: dict[str, object] = {
                 "expense_id": page.get("id", ""),
@@ -116,8 +121,10 @@ class FinanceService:
             filters = []
             if args.start_date:
                 filters.append({"property": date_prop, "date": {"on_or_after": args.start_date.isoformat()}})
+
             if args.end_date:
                 filters.append({"property": date_prop, "date": {"on_or_before": args.end_date.isoformat()}})
+
             if args.type and p.get("type"):
                 filters.append({"property": p["type"], "select": {"equals": args.type}})
 
@@ -134,6 +141,7 @@ class FinanceService:
             cat_target_id = self.category_data_source_id
             if not cat_target_id and self.schema_cache and cat_prop_name:
                 cat_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, cat_prop_name)
+
             acc_target_id = self.account_data_source_id
             if not acc_target_id and self.schema_cache and acc_prop_name:
                 acc_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, acc_prop_name)
@@ -145,10 +153,12 @@ class FinanceService:
                     cat_val = item[cat_prop_name]
                     if isinstance(cat_val, list):
                         item[cat_prop_name] = await self.schema_cache.resolve_relation_names(cat_target_id, cat_val)
+
                 if acc_target_id and self.schema_cache and acc_prop_name in item:
                     acc_val = item[acc_prop_name]
                     if isinstance(acc_val, list):
                         item[acc_prop_name] = await self.schema_cache.resolve_relation_names(acc_target_id, acc_val)
+
                 expenses.append(item)
 
             return ToolResult.ok({"expenses": expenses, "count": len(expenses)})

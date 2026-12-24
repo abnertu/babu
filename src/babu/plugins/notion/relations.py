@@ -32,9 +32,11 @@ class RelationResolver:
     async def resolve(self, data_source_id: str, title_property: str | None, reference: RelationRef) -> ResolvedRelation:
         if reference.id:
             return ResolvedRelation(reference.id, reference.id)
+
         assert reference.name is not None
         if not title_property and self.schema_cache:
             title_property = await self.schema_cache.get_title_property_name(data_source_id)
+
         prop_name = title_property or "title"
         pages = await self.client.query_data_source(
             data_source_id,
@@ -44,7 +46,9 @@ class RelationResolver:
         matches = [(page_id, name) for page_id, name in matches if name.casefold() == reference.name.casefold()]
         if not matches:
             raise RelationResolutionError("RELATION_NOT_FOUND", f"找不到 relation：{reference.name}")
+
         if len(matches) > 1:
             names = "、".join(name for _, name in matches[:5])
             raise RelationResolutionError("RELATION_AMBIGUOUS", f"Relation 不唯一：{names}")
+
         return ResolvedRelation(*matches[0])

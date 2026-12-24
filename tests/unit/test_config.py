@@ -41,8 +41,10 @@ def test_plugins_are_optional_and_unknown_configuration_is_rejected(monkeypatch)
     PluginConfiguration(ApplicationConfig(llm=MODEL, plugins={"discord": {"enabled": False}})).check_secrets(None)
     with pytest.raises(ValueError, match="Unknown plugins"):
         PluginConfiguration(ApplicationConfig(llm=MODEL, plugins={"shell": {"enabled": True}}))
+
     with pytest.raises(ValidationError, match="1 validation error[^:]*\napp\n"):
         ApplicationConfig.model_validate({"llm": MODEL, "app": {"timezone": "UTC"}})
+
     with pytest.raises(ValidationError):
         PluginConfiguration(
             ApplicationConfig(
@@ -68,6 +70,7 @@ def test_plugin_credentials_are_required_only_when_enabled_and_never_rendered(tm
     plugins = PluginConfiguration(config)
     with pytest.raises(ValidationError):
         plugins.check_secrets(None)
+
     env = tmp_path / "agent.env"
     env.write_text("NOTION_TOKEN=synthetic-private\n")
     plugins.check_secrets(env)

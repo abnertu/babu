@@ -74,6 +74,7 @@ class RunRunner:
     async def start(self, request: RunRequest, sink: EventSink | None = None) -> RunState:
         if len(request.content) > self.settings.max_input_chars:
             raise ValueError("Input exceeds configured size limit")
+
         async with self._lock(request.principal_id, request.session_id):
             owner = await self.store.acquire(request.principal_id, request.session_id, self.settings.run_timeout_seconds + 60)
             try:
@@ -81,6 +82,7 @@ class RunRunner:
                 if state is not None:
                     if state.request.session_id != request.session_id or state.request.content != request.content:
                         raise ValueError("Source event was reused with different input")
+
                     if state.status != RunStatus.RUNNING and state.status != RunStatus.QUEUED:
                         return state
                 else:
@@ -108,6 +110,7 @@ class RunRunner:
                     state.messages.append(question)
                     await self.store.create(state)
                     await self._emit(state, "RunStarted", sink)
+
                 return await self._drive(state, sink)
             finally:
                 await self.store.release(owner)
@@ -158,25 +161,32 @@ class RunRunner:
                 state = await self.store.get(run_id, principal_id)
                 if state.status in TERMINAL_STATUSES:
                     return state
+
                 if state.status == RunStatus.OUTCOME_UNKNOWN:
                     raise ValueError("External outcome is unknown; inspect the operation before starting a new run")
+
                 if state.status == RunStatus.AWAITING_APPROVAL:
                     if approved is None:
                         raise ValueError("Approval decision required")
+
                     if not approved or time.time() > (state.approval_expires_at or 0):
                         return await self.cancel(run_id, principal_id)
+
                     operation = f"{state.id}:{state.tool_calls}"
                     state.approved_operations.append(operation)
                     await self._emit(state, "ApprovalGranted", sink, operation_id=operation)
                 elif state.status == RunStatus.AWAITING_INPUT:
                     if not content or len(content) > self.settings.max_input_chars:
                         raise ValueError("A clarification within the input size limit is required")
+
                     state.messages.append(Message(role="user", content=content))
                 elif approved is not None or content is not None:
                     raise ValueError("Run is not waiting for this input")
+
                 state.status = RunStatus.RUNNING
                 await self.store.save(state)
                 await self._emit(state, "RunResumed", sink)
+
                 return await self._drive(state, sink)
             finally:
                 await self.store.release(owner)
@@ -185,6 +195,7 @@ class RunRunner:
         state = await self.store.cancel(run_id, principal_id)
         if state.status == RunStatus.CANCELLED:
             await self._emit(state, "RunCancelled", None)
+
         return state
 
     async def _finish(self, state: RunState, status: RunStatus, content: str, sink: EventSink | None) -> RunState:
@@ -194,8 +205,11 @@ class RunRunner:
         except RunCancelled:
             current = await self.store.get(state.id, state.request.principal_id)
             state.status, state.content = current.status, current.content
+
             return state
+
         await self._emit(state, "RunFinished", sink, status=str(status), successful_tools=state.successful_tools)
+
         return state
 
     async def _drive(self, state: RunState, sink: EventSink | None) -> RunState:
@@ -211,32 +225,41 @@ class RunRunner:
                     "An earlier write requires external verification before any continuation.",
                     sink,
                 )
+
             remaining = self.settings.run_timeout_seconds - elapsed
             if remaining <= 0:
                 return await self._finish(state, RunStatus.EXHAUSTED, "Run time budget exhausted.", sink)
+
             async with asyncio.timeout(remaining):
                 if state.toolset_id != self.registry.fingerprint():
                     if await self._uncertain_write(state):
                         return await self._finish(
                             state, RunStatus.OUTCOME_UNKNOWN, "An earlier write needs external verification.", sink
                         )
+
                     return await self._finish(state, RunStatus.FAILED, "Tool configuration changed; start a new run.", sink)
+
                 while True:
                     if (await self.store.get(state.id, state.request.principal_id)).status == RunStatus.CANCELLED:
                         raise RunCancelled
+
                     state.elapsed_seconds = elapsed + time.monotonic() - started
                     if state.pending_calls:
                         paused = await self._tools(state, sink)
                         if paused:
                             return state
+
                         continue
+
                     if state.model_calls >= self.settings.max_model_calls:
                         return await self._finish(
                             state, RunStatus.EXHAUSTED, "Model call budget exhausted. Completed actions are preserved.", sink
                         )
+
                     definitions = self.registry.definitions()
                     if _context_chars(state.messages, definitions) > self.settings.max_context_chars:
                         return await self._finish(state, RunStatus.EXHAUSTED, "Context size limit reached.", sink)
+
                     state.model_calls += 1
                     await self.store.save(state)
                     await self._emit(state, "ModelStarted", sink, model_call=state.model_calls)
@@ -248,11 +271,16 @@ class RunRunner:
                             # Some models end a tool run without text; ask once for the reply.
                             state.messages.append(Message(role="system", content=MISSING_REPLY))
                             await self.store.save(state)
+
                             continue
+
                         if reply and self._converter:
                             reply = self._converter.convert(reply)
+
                         status = RunStatus.PARTIAL if state.failed_tools else RunStatus.COMPLETED
+
                         return await self._finish(state, status, reply or "Completed.", sink)
+
                     state.messages.append(
                         Message(
                             role="assistant",
@@ -280,6 +308,7 @@ class RunRunner:
                 return await self._finish(
                     state, RunStatus.OUTCOME_UNKNOWN, "Run deadline interrupted a write; verify its external outcome.", sink
                 )
+
             return await self._finish(state, RunStatus.EXHAUSTED, "Run time budget exhausted; inspect completed actions.", sink)
         except LLMLimitReached as exc:
             return await self._finish(state, RunStatus.EXHAUSTED, str(exc), sink)
@@ -293,7 +322,9 @@ class RunRunner:
                 return await self._finish(
                     state, RunStatus.OUTCOME_UNKNOWN, "An interrupted write requires external verification.", sink
                 )
+
             await self._emit(state, "RunError", sink, category=category)
+
             return await self._finish(state, RunStatus.FAILED, f"Run failed ({category}). Inspect its event trace.", sink)
         finally:
             state.elapsed_seconds = elapsed + time.monotonic() - started
@@ -305,20 +336,24 @@ class RunRunner:
     async def _uncertain_write(self, state: RunState) -> bool:
         if not state.pending_calls or state.cursor >= len(state.pending_calls):
             return False
+
         execution = await self.store.execution(f"{state.id}:{state.tool_calls}")
         if not execution or execution[0] == "completed":
             return False
+
         return execution[2]
 
     async def _tools(self, state: RunState, sink: EventSink | None) -> bool:
         while state.cursor < len(state.pending_calls):
             if (await self.store.get(state.id, state.request.principal_id)).status == RunStatus.CANCELLED:
                 raise RunCancelled
+
             if state.tool_calls >= self.settings.max_tool_calls:
                 await self._finish(
                     state, RunStatus.EXHAUSTED, "Tool call budget exhausted. Completed actions are preserved.", sink
                 )
                 return True
+
             call = state.pending_calls[state.cursor]
             operation = f"{state.id}:{state.tool_calls}"
             try:
@@ -326,9 +361,11 @@ class RunRunner:
                 writes = tool.risk != ToolRisk.READ
             except ToolNotFound:
                 writes = False
+
             execution = await self.store.execution(operation)
             if execution:
                 writes = writes or execution[2]
+
             if execution and execution[0] == "completed" and execution[1] is not None:
                 result = execution[1]
             elif execution and writes:
@@ -338,6 +375,7 @@ class RunRunner:
                 )
                 await self.store.save(state)
                 await self._emit(state, "OutcomeUnknown", sink, operation_id=operation, tool=call.name)
+
                 return True
             else:
                 try:
@@ -355,9 +393,11 @@ class RunRunner:
                         await self._emit(
                             state, "ApprovalRequested", sink, operation_id=operation, tool=call.name, arguments=call.arguments
                         )
+
                         return True
                 except (ToolNotFound, ValueError):
                     pass
+
                 await self.store.begin_execution(operation, state.id, call.name, call.arguments, writes)
                 await self._emit(state, "ToolStarted", sink, operation_id=operation, tool=call.name)
                 context = ExecutionContext(state.request.principal_id, state.request.session_id, state.id, operation)
@@ -368,7 +408,9 @@ class RunRunner:
                         )
                 except TimeoutError:
                     result = ToolResult.fail("TOOL_TIMEOUT", "Tool deadline exceeded", outcome_unknown=writes)
+
                 await self.store.finish_execution(operation, result)
+
             if result.outcome_unknown:
                 state.status, state.content = (
                     RunStatus.OUTCOME_UNKNOWN,
@@ -376,7 +418,9 @@ class RunRunner:
                 )
                 await self.store.save(state)
                 await self._emit(state, "OutcomeUnknown", sink, operation_id=operation, tool=call.name)
+
                 return True
+
             state.messages.append(Message(role="tool", tool_call_id=call.id, content=self._model_output(operation, result)))
             state.tool_calls += 1
             state.cursor += 1
@@ -384,6 +428,7 @@ class RunRunner:
                 state.successful_tools += 1
             elif not result.requires_input:
                 state.failed_tools += 1
+
             await self.store.save(state)
             await self._emit(state, "ToolFinished", sink, operation_id=operation, tool=call.name, success=result.success)
             if result.requires_input:
@@ -396,6 +441,7 @@ class RunRunner:
                             content=ToolResult.fail("SKIPPED", "Waiting for clarification").model_dump_json(),
                         )
                     )
+
                 state.pending_calls, state.cursor = [], 0
                 state.status, state.content = (
                     RunStatus.AWAITING_INPUT,
@@ -403,7 +449,10 @@ class RunRunner:
                 )
                 await self.store.save(state)
                 await self._emit(state, "InputRequested", sink)
+
                 return True
+
         state.pending_calls, state.cursor = [], 0
         await self.store.save(state)
+
         return False

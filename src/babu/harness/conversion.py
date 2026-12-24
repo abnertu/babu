@@ -16,6 +16,7 @@ def _traditional(character: str) -> bool:
         character.encode("cp950")
     except UnicodeEncodeError:
         return False
+
     return True
 
 
@@ -35,4 +36,5 @@ class ScriptConverter:
     def _sentence(self, sentence: str) -> str:
         if all(_traditional(character) for character in sentence if "㐀" <= character <= "鿿"):
             return sentence
+
         return str(self._converter.convert(sentence))

@@ -26,15 +26,19 @@ def parser() -> argparse.ArgumentParser:
         if name == "chat":
             command.add_argument("message")
             command.add_argument("--session", default="default")
+
         if name in {"show", "resume", "cancel"}:
             command.add_argument("run_id")
+
         if name == "show":
             inspection = command.add_mutually_exclusive_group()
             inspection.add_argument("--events", action="store_true")
             inspection.add_argument("--receipts", action="store_true")
+
         if name == "resume":
             command.add_argument("--approve", action="store_true", default=None)
             command.add_argument("--input")
+
     return result
 
 
@@ -44,23 +48,31 @@ async def execute(args: argparse.Namespace, config: ApplicationConfig, env_file:
             if args.command == "runs":
                 for state in await store.list_runs(principal_id()):
                     print(f"{state.id} {state.status} {state.request.session_id}")
+
                 return
+
             if args.command == "show":
                 state = await store.get(args.run_id, principal_id())
                 if args.events:
                     for event in await store.events(state.id, principal_id()):
                         print(event.model_dump_json())
+
                     return
+
                 if args.receipts:
                     print(json.dumps(await store.receipts(state.id, principal_id()), indent=2, ensure_ascii=False))
                     return
+
                 print(state.model_dump_json(indent=2))
             else:
                 state = await store.cancel(args.run_id, principal_id())
                 if state.status == "cancelled":
                     await store.event(state.id, "RunCancelled")
+
                 print(f"[{state.id}] {state.status}\n{state.content}")
+
         return
+
     async with open_harness(config, env_file) as harness:
         if args.command == "run":
             from babu.plugins.discord.bot import DiscordPlugin
@@ -69,13 +81,17 @@ async def execute(args: argparse.Namespace, config: ApplicationConfig, env_file:
             settings = PluginConfiguration(config).discord
             if settings is None or not settings.enabled:
                 raise ValueError("Enable the Discord plugin for 'run', or use 'babu chat <message>'")
+
             async with DiscordPlugin(settings, harness) as plugin:
                 await plugin.start(DiscordSecrets.load(env_file).token.get_secret_value())
+
             return
+
         if args.command == "chat":
             state = await harness.start(request(args.message, args.session), progress)
         else:
             state = await harness.resume(args.run_id, principal_id(), approved=args.approve, content=args.input, sink=progress)
+
         print(f"[{state.id}] {state.status}\n{state.content}")
 
 
@@ -90,15 +106,20 @@ def main() -> None:
         env_file = args.env_file.expanduser() if args.env_file else None
         if env_file is not None and not env_file.is_file():
             raise ValueError("The specified environment file does not exist")
+
         if env_file is None and (config_directory() / "agent.env").is_file():
             env_file = config_directory() / "agent.env"
+
         if args.command == "check-config":
             print("Babu configuration is valid")
             return
+
         if args.command == "check-runtime":
             plugins.check_secrets(env_file)
             print("Babu runtime configuration is valid")
+
             return
+
         asyncio.run(execute(args, config, env_file))
     except SQLAlchemyError:
         argument_parser.error("Cannot access the Babu state database")

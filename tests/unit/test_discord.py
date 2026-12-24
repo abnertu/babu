@@ -60,8 +60,10 @@ def model_run(*events, after=None):
     async def start(request, sink):
         for kind in events:
             await sink(RunEvent(sequence=1, run_id="run", kind=kind))
+
         if after:
             await after()
+
         return RunState(id="run", request=request, status=RunStatus.COMPLETED, content="Created")
 
     return start
@@ -78,6 +80,7 @@ async def test_transport_passes_identity_and_renders_model_progress():
     async def checked_start(request, sink):
         assert request.principal_id == "discord:1"
         assert request.session_id == "3:2"
+
         return await start(request, sink)
 
     harness.start.side_effect = checked_start
@@ -102,6 +105,7 @@ async def test_model_run_does_not_wait_for_thinking_upload(monkeypatch):
     async def send(content=None, file=None):
         if file is not None:
             await released.wait()
+
         return status
 
     msg.channel.send = AsyncMock(side_effect=send)
@@ -110,6 +114,7 @@ async def test_model_run_does_not_wait_for_thinking_upload(monkeypatch):
         nonlocal sink_returned
         await asyncio.wait_for(sink(RunEvent(sequence=1, run_id="run", kind="ModelStarted")), 1)
         sink_returned = True
+
         return RunState(id="run", request=request, status=RunStatus.COMPLETED, content="Created")
 
     harness.start.side_effect = start
@@ -118,6 +123,7 @@ async def test_model_run_does_not_wait_for_thinking_upload(monkeypatch):
         await deliver(plugin, msg)
     finally:
         released.set()
+
     assert sink_returned
     msg.channel.send.assert_any_await("Created")
     await plugin.close()
@@ -137,6 +143,7 @@ class Stall:
             # Cancelling discord.py in a rate-limit sleep leaves its global gate closed.
             self.cancelled = True
             raise
+
         return self.result
 
 
@@ -155,6 +162,7 @@ async def test_failed_thinking_request_still_delivers_reply(monkeypatch, caplog,
     async def send(content=None, file=None):
         if file is not None and failing == "upload":
             await fail()
+
         return status
 
     msg.channel.send = AsyncMock(side_effect=send)
@@ -180,6 +188,7 @@ async def test_stalled_thinking_request_is_abandoned_not_cancelled(monkeypatch, 
     async def send(content=None, file=None):
         if file is not None and stalled == "upload":
             return await stall()
+
         return status
 
     msg.channel.send = AsyncMock(side_effect=send)
@@ -220,6 +229,7 @@ async def test_cancelled_request_deletes_thinking_message_without_cancelling_upl
     plugin = discord_plugin(harness)
     with pytest.raises(asyncio.CancelledError):
         await deliver(plugin, msg)
+
     stall.released.set()
     await asyncio.wait_for(until(lambda: status.delete.await_count), 1)
     assert not stall.cancelled
@@ -243,11 +253,13 @@ async def test_cancelled_reply_deletes_upload_that_just_finished():
     await asyncio.wait_for(stall.started.wait(), 1)
     for _ in range(5):
         await asyncio.sleep(0)
+
     # The upload finishes in the same loop pass that cancels the waiting reply.
     stall.released.set()
     handler.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(handler, 5)
+
     await asyncio.wait_for(until(lambda: status.delete.await_count), 1)
     status.edit.assert_not_awaited()
     await plugin.close()
@@ -267,6 +279,7 @@ async def test_cancelled_request_reports_finished_upload_failure(caplog):
     plugin = discord_plugin(harness)
     with pytest.raises(asyncio.CancelledError):
         await deliver(plugin, msg)
+
     await asyncio.wait_for(until(lambda: "discord_thinking_failed" in caplog.text), 1)
     await plugin.close()
 

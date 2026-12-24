@@ -18,6 +18,7 @@ class ToolRegistry:
     def register(self, tool: RegisteredTool) -> None:
         if tool.name in self._tools:
             raise ValueError(f"tool already registered: {tool.name}")
+
         self._tools[tool.name] = tool
 
     def get(self, name: str) -> RegisteredTool:
@@ -35,4 +36,5 @@ class ToolRegistry:
             for _, tool in sorted(self._tools.items())
         ]
         payload = json.dumps({"version": __version__, "tools": definitions}, sort_keys=True)
+
         return hashlib.sha256(payload.encode()).hexdigest()

@@ -57,8 +57,10 @@ async def test_expense_auto_detects_schema_and_accepts_string_relations():
                         },
                     }
                 }
+
             if data_source_id == "categories-auto":
                 return {"properties": {"分類名稱": {"type": "title"}}}
+
             return {"properties": {}}
 
     notion = SchemaNotion()

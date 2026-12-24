@@ -14,4 +14,5 @@ class Policy:
     def evaluate(self, tool: RegisteredTool) -> PolicyDecision:
         if tool.risk in {ToolRisk.READ, ToolRisk.WRITE_SAFE}:
             return PolicyDecision(allowed=True)
+
         return PolicyDecision(allowed=True, requires_confirmation=True, reason="confirmation required")

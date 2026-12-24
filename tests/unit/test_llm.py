@@ -23,6 +23,7 @@ async def test_malformed_tool_arguments_are_rejected():
     llm = LLMClient("http://llama/v1", "model", 0.2, 100, client=client)
     with pytest.raises(LLMUnavailable):
         await llm.chat([Message(role="user", content="x")], [])
+
     await client.aclose()
 
 

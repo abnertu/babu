@@ -21,6 +21,7 @@ def render_run(state: RunState) -> str:
     content = state.content or "Completed."
     if state.status == RunStatus.COMPLETED:
         return content
+
     prefix = {
         RunStatus.AWAITING_APPROVAL: f"Approval required. Use `!babu approve {state.id}` or `!babu cancel {state.id}`.",
         RunStatus.AWAITING_INPUT: f"Input required. Use `!babu answer {state.id} <details>`.",
@@ -29,4 +30,5 @@ def render_run(state: RunState) -> str:
         RunStatus.CANCELLED: "Cancelled.",
         RunStatus.EXHAUSTED: "Execution limit reached.",
     }.get(state.status, "Failed.")
+
     return f"{prefix}\nRun: {state.id}\n\n{content}"

@@ -55,10 +55,14 @@ class NotionClient:
                         delay = min(max(float(response.headers.get("Retry-After", self.retry_delay * (2**attempt))), 0), 5)
                     except ValueError:
                         delay = self.retry_delay
+
                     await asyncio.sleep(delay)
+
                     continue
+
                 if status >= 400:
                     raise NotionError(f"NOTION_{status}", "Notion rejected the request", outcome_unknown=writes and status >= 500)
+
                 try:
                     return cast(dict[str, Any], response.json())
                 except ValueError as exc:
@@ -67,8 +71,11 @@ class NotionClient:
                 if not writes and attempt < 2:
                     await asyncio.sleep(self.retry_delay * (2**attempt))
                     continue
+
                 code = "NOTION_TIMEOUT" if isinstance(exc, httpx.TimeoutException) else "NOTION_NETWORK"
+
                 raise NotionError(code, "Notion request could not be completed", outcome_unknown=writes) from exc
+
         raise AssertionError("Unreachable request state")
 
     async def create_page(
@@ -77,6 +84,7 @@ class NotionClient:
         payload: dict[str, object] = {"parent": {"data_source_id": data_source_id}, "properties": properties}
         if children:
             payload["children"] = children
+
         return await self._request("POST", "/pages", payload, writes=True)
 
     async def query_data_source(self, data_source_id: str, filter_body: dict[str, Any] | None = None) -> list[dict[str, Any]]:

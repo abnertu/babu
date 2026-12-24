@@ -27,6 +27,7 @@ async def test_invalid_arguments_do_not_execute():
     async def handler(_, context):
         nonlocal called
         called = True
+
         return None
 
     registry = ToolRegistry()

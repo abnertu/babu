@@ -13,6 +13,7 @@ class NotionSchemaCache:
     async def get_schema(self, data_source_id: str) -> dict[str, Any]:
         if data_source_id not in self._schemas:
             self._schemas[data_source_id] = await self.client.retrieve_data_source(data_source_id)
+
         return self._schemas[data_source_id]
 
     async def get_title_property_name(self, data_source_id: str) -> str:
@@ -21,6 +22,7 @@ class NotionSchemaCache:
         for name, prop in properties.items():
             if prop.get("type") == "title":
                 return str(name)
+
         return "title"
 
     async def get_relation_target_data_source_id(self, data_source_id: str, property_name: str) -> str | None:
@@ -33,10 +35,13 @@ class NotionSchemaCache:
                 if name.casefold() == property_name.casefold():
                     matched_prop = prop
                     break
+
         if not matched_prop or matched_prop.get("type") != "relation":
             return None
+
         rel = matched_prop.get("relation", {})
         target = rel.get("data_source_id") or rel.get("database_id")
+
         return str(target) if target else None
 
     async def get_relation_options(self, target_data_source_id: str) -> list[dict[str, str]]:
@@ -49,12 +54,14 @@ class NotionSchemaCache:
             name = "".join(item.get("plain_text", "") for item in title_parts).strip()
             self._relation_page_cache[(target_data_source_id, page_id)] = name or page_id
             options.append({"id": page_id, "name": name or page_id})
+
         return options
 
     async def resolve_relation_names(self, target_data_source_id: str, page_ids: Sequence[str]) -> list[str]:
         missing = [pid for pid in page_ids if (target_data_source_id, pid) not in self._relation_page_cache]
         if missing:
             await self.get_relation_options(target_data_source_id)
+
         return [self._relation_page_cache.get((target_data_source_id, pid), pid) for pid in page_ids]
 
     async def get_property_options(self, data_source_id: str, property_name: str) -> dict[str, Any]:
@@ -65,6 +72,7 @@ class NotionSchemaCache:
             if name.casefold() == property_name.casefold():
                 matched_name = name
                 break
+
         if not matched_name:
             return {"error": f"Property '{property_name}' not found in database"}
 
@@ -73,21 +81,26 @@ class NotionSchemaCache:
         if prop_type in {"select", "status"}:
             opts = [opt.get("name") for opt in prop.get(prop_type, {}).get("options", []) if opt.get("name")]
             return {"property": matched_name, "type": prop_type, "options": opts}
+
         if prop_type == "multi_select":
             opts = [opt.get("name") for opt in prop.get("multi_select", {}).get("options", []) if opt.get("name")]
             return {"property": matched_name, "type": prop_type, "options": opts}
+
         if prop_type == "relation":
             target_ds = await self.get_relation_target_data_source_id(data_source_id, matched_name)
             if not target_ds:
                 return {"property": matched_name, "type": "relation", "options": []}
+
             opts_data = await self.get_relation_options(target_ds)
             names = [item["name"] for item in opts_data]
+
             return {
                 "property": matched_name,
                 "type": "relation",
                 "target_data_source_id": target_ds,
                 "options": names,
             }
+
         return {"property": matched_name, "type": prop_type, "options": []}
 
     async def get_database_summary(self, data_source_id: str) -> dict[str, Any]:
@@ -105,7 +118,9 @@ class NotionSchemaCache:
                 rel = prop.get("relation", {})
                 target = rel.get("data_source_id") or rel.get("database_id")
                 info["target_data_source_id"] = str(target) if target else None
+
             summary[name] = info
+
         return {"data_source_id": data_source_id, "properties": summary}
 
     async def resolve_finance_properties(self, data_source_id: str, overrides: dict[str, str] | None = None) -> dict[str, str]:
@@ -124,11 +139,13 @@ class NotionSchemaCache:
             for name, prop in properties.items():
                 if prop.get("type") in prop_types and name.casefold() in norm_candidates:
                     return str(name)
+
             for name, prop in properties.items():
                 if prop.get("type") in prop_types:
                     n_lower = name.casefold()
                     if any(c in n_lower or n_lower in c for c in norm_candidates):
                         return str(name)
+
             return None
 
         def find_single_of_type(prop_type: str) -> str | None:
@@ -186,11 +203,13 @@ class NotionSchemaCache:
             for name, prop in properties.items():
                 if prop.get("type") in prop_types and name.casefold() in norm_candidates:
                     return str(name)
+
             for name, prop in properties.items():
                 if prop.get("type") in prop_types:
                     n_lower = name.casefold()
                     if any(c in n_lower or n_lower in c for c in norm_candidates):
                         return str(name)
+
             return None
 
         # Status
@@ -204,6 +223,7 @@ class NotionSchemaCache:
             matches = [name for name, prop in properties.items() if prop.get("type") == "date"]
             if len(matches) == 1:
                 due_prop = str(matches[0])
+
         if due_prop:
             detected["due"] = due_prop
 

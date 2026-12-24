@@ -33,6 +33,7 @@ def case(**changes):
         },
     }
     data.update(changes)
+
     return Case.model_validate(data)
 
 
@@ -385,6 +386,7 @@ async def test_schema_consumer_can_select_finance_enum_and_nested_relation(inten
         calls += 1
         if calls > 1:
             return httpx.Response(200, json=response("已記帳。"))
+
         payload = json.loads(request.content)
         definition = next(t["function"] for t in payload["tools"] if t["function"]["name"] == "notion_add_transaction")
         properties = definition["parameters"]["properties"]
@@ -399,6 +401,7 @@ async def test_schema_consumer_can_select_finance_enum_and_nested_relation(inten
             else "account-fixture"
         )
         amount = 12.5 if properties["amount"].get("type") == "number" else None
+
         return httpx.Response(
             200,
             json=response(
