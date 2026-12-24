@@ -14,8 +14,10 @@ from .config import DiscordSettings
 from .handler import MessageAuthorizer, render_run
 
 logger = logging.getLogger(__name__)
-THINKING_GIF_PATH = Path(__file__).resolve().parents[2] / "assets/clawd-thinking.gif"
-THINKING_UPLOAD_WAIT_SECONDS = 10.0
+# An emoji file is a GIF, but Discord shows it as a small animation inside the text.
+LOADING_PATH = Path(__file__).resolve().parents[2] / "assets/loading.gif"
+LOADING_NAME = "babu_loading"
+THINKING_WAIT_SECONDS = 10.0
 
 
 class DiscordPlugin(commands.Bot):
@@ -26,6 +28,18 @@ class DiscordPlugin(commands.Bot):
         self.authorizer = MessageAuthorizer(settings.guild_id, settings.channel_id, settings.owner_user_ids)
         self.harness = harness
         self._cleanups: set[asyncio.Task[Any]] = set()
+        self._loading: str | None = None
+
+    async def setup_hook(self) -> None:
+        # The emoji belongs to the application, so it needs no permission in the server.
+        try:
+            found = [emoji for emoji in await self.fetch_application_emojis() if emoji.name == LOADING_NAME]
+            emoji = found[0] if found else await self.create_application_emoji(name=LOADING_NAME, image=LOADING_PATH.read_bytes())
+        except Exception:
+            # Babu starts without the animation. The typing indicator still shows that it works.
+            logger.warning("discord_loading_emoji_failed")
+        else:
+            self._loading = str(emoji)
 
     async def on_message(self, message: Any) -> None:
         if not self.authorizer.allows(message) or not message.content.strip():
@@ -33,16 +47,13 @@ class DiscordPlugin(commands.Bot):
 
         principal = f"discord:{message.author.id}"
         session_id = f"{message.guild.id}:{message.channel.id}"
-        upload: asyncio.Task[Any] | None = None
-
-        async def post_thinking() -> Any:
-            return await message.channel.send(file=discord.File(THINKING_GIF_PATH, filename="clawd-thinking.gif"))
+        thinking: asyncio.Task[Any] | None = None
 
         async def show_event(event: RunEvent) -> None:
-            nonlocal upload
-            # Upload in the background: the model call must not wait for Discord.
-            if event.kind == "ModelStarted" and upload is None:
-                upload = asyncio.create_task(post_thinking())
+            nonlocal thinking
+            # Send in the background: the model call must not wait for Discord.
+            if event.kind == "ModelStarted" and thinking is None and self._loading is not None:
+                thinking = asyncio.create_task(message.channel.send(self._loading))
 
         try:
             try:
@@ -70,24 +81,24 @@ class DiscordPlugin(commands.Bot):
                 text = "Request failed. Check the run trace."
 
             chunks = [text[index : index + 1900] for index in range(0, len(text), 1900)]
-            if upload is not None:
-                # _replace_thinking owns the upload from here; finally must not abandon it.
-                pending, upload = upload, None
+            if thinking is not None:
+                # _replace_thinking owns the message from here; finally must not abandon it.
+                pending, thinking = thinking, None
                 if await self._replace_thinking(pending, chunks[0]):
                     chunks = chunks[1:]
 
             for chunk in chunks:
                 await message.channel.send(chunk)
         finally:
-            if upload is not None:
-                self._abandon(upload)
+            if thinking is not None:
+                self._abandon(thinking)
 
-    async def _replace_thinking(self, upload: asyncio.Task[Any], content: str) -> bool:
-        if not await self._settle(upload):
+    async def _replace_thinking(self, thinking: asyncio.Task[Any], content: str) -> bool:
+        if not await self._settle(thinking):
             return False
 
-        status_message = upload.result()
-        edit = asyncio.ensure_future(status_message.edit(content=content, attachments=[]))
+        status_message = thinking.result()
+        edit = asyncio.ensure_future(status_message.edit(content=content))
 
         return await self._settle(edit, status_message)
 
@@ -95,7 +106,7 @@ class DiscordPlugin(commands.Bot):
         # Never cancel a Discord request: discord.py keeps its global rate-limit
         # gate closed when a request is cancelled during the rate-limit sleep.
         try:
-            await asyncio.wait({request}, timeout=THINKING_UPLOAD_WAIT_SECONDS)
+            await asyncio.wait({request}, timeout=THINKING_WAIT_SECONDS)
         except asyncio.CancelledError:
             self._abandon(request, target)
             raise

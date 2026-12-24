@@ -4,12 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from discord import PartialEmoji
 
 from babu.harness.models import RunEvent, RunRequest, RunState, RunStatus
 from babu.plugins.discord import bot
 from babu.plugins.discord.bot import DiscordPlugin
 from babu.plugins.discord.config import DiscordSettings
 from babu.plugins.discord.handler import MessageAuthorizer
+
+LOADING = PartialEmoji(name="babu_loading", id=1, animated=True)
 
 
 def message(user=1, channel=2, guild=3, bot=False, content="hello"):
@@ -51,6 +54,16 @@ def discord_plugin(harness):
     return DiscordPlugin(DiscordSettings(guild_id=3, channel_id=2, owner_user_ids=[1]), harness)
 
 
+async def ready_plugin(harness, existing=(LOADING,)):
+    """Return a plugin after the login, with the emojis that its application has."""
+    plugin = discord_plugin(harness)
+    plugin.fetch_application_emojis = AsyncMock(return_value=list(existing))
+    plugin.create_application_emoji = AsyncMock(return_value=LOADING)
+    await plugin.setup_hook()
+
+    return plugin
+
+
 async def deliver(plugin, msg):
     # Bound the handler so that a blocking regression fails instead of hanging.
     await asyncio.wait_for(plugin.on_message(msg), 5)
@@ -84,17 +97,42 @@ async def test_transport_passes_identity_and_renders_model_progress():
         return await start(request, sink)
 
     harness.start.side_effect = checked_start
-    plugin = discord_plugin(harness)
+    plugin = await ready_plugin(harness)
     await deliver(plugin, msg)
-    msg.channel.send.assert_awaited_once()
-    assert msg.channel.send.call_args.kwargs["file"].filename == "clawd-thinking.gif"
-    status.edit.assert_awaited_once_with(content="Created", attachments=[])
+    msg.channel.send.assert_awaited_once_with(str(LOADING))
+    status.edit.assert_awaited_once_with(content="Created")
     await plugin.close()
 
 
 @pytest.mark.asyncio
-async def test_model_run_does_not_wait_for_thinking_upload(monkeypatch):
-    monkeypatch.setattr(bot, "THINKING_UPLOAD_WAIT_SECONDS", 0.01)
+async def test_first_start_adds_the_loading_emoji():
+    other = PartialEmoji(name="other", id=2)
+    plugin = await ready_plugin(AsyncMock(), [other])
+    assert plugin.create_application_emoji.await_args.kwargs["name"] == LOADING.name
+    await plugin.close()
+
+    plugin = await ready_plugin(AsyncMock(), [other, LOADING])
+    plugin.create_application_emoji.assert_not_awaited()
+    await plugin.close()
+
+
+@pytest.mark.asyncio
+async def test_reply_arrives_without_the_loading_emoji():
+    harness = AsyncMock()
+    harness.start.side_effect = model_run("ModelStarted")
+    msg = message()
+    msg.channel.send = AsyncMock()
+    plugin = discord_plugin(harness)
+    plugin.fetch_application_emojis = AsyncMock(side_effect=OSError("unavailable"))
+    await plugin.setup_hook()
+    await deliver(plugin, msg)
+    msg.channel.send.assert_awaited_once_with("Created")
+    await plugin.close()
+
+
+@pytest.mark.asyncio
+async def test_model_run_does_not_wait_for_thinking_message(monkeypatch):
+    monkeypatch.setattr(bot, "THINKING_WAIT_SECONDS", 0.01)
     harness = AsyncMock()
     msg = message()
     released = asyncio.Event()
@@ -102,8 +140,8 @@ async def test_model_run_does_not_wait_for_thinking_upload(monkeypatch):
 
     status = SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
 
-    async def send(content=None, file=None):
-        if file is not None:
+    async def send(content):
+        if content == str(LOADING):
             await released.wait()
 
         return status
@@ -118,7 +156,7 @@ async def test_model_run_does_not_wait_for_thinking_upload(monkeypatch):
         return RunState(id="run", request=request, status=RunStatus.COMPLETED, content="Created")
 
     harness.start.side_effect = start
-    plugin = discord_plugin(harness)
+    plugin = await ready_plugin(harness)
     try:
         await deliver(plugin, msg)
     finally:
@@ -152,22 +190,22 @@ async def fail(*args, **kwargs):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failing", ["upload", "edit"])
+@pytest.mark.parametrize("failing", ["send", "edit"])
 async def test_failed_thinking_request_still_delivers_reply(monkeypatch, caplog, failing):
-    monkeypatch.setattr(bot, "THINKING_UPLOAD_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(bot, "THINKING_WAIT_SECONDS", 0.01)
     harness = AsyncMock()
     msg = message()
     status = SimpleNamespace(edit=AsyncMock(side_effect=fail if failing == "edit" else None), delete=AsyncMock())
 
-    async def send(content=None, file=None):
-        if file is not None and failing == "upload":
+    async def send(content):
+        if content == str(LOADING) and failing == "send":
             await fail()
 
         return status
 
     msg.channel.send = AsyncMock(side_effect=send)
     harness.start.side_effect = model_run("ModelStarted")
-    plugin = discord_plugin(harness)
+    plugin = await ready_plugin(harness)
     await deliver(plugin, msg)
     msg.channel.send.assert_any_await("Created")
     assert "discord_thinking_failed" in caplog.text
@@ -175,9 +213,9 @@ async def test_failed_thinking_request_still_delivers_reply(monkeypatch, caplog,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stalled", ["upload", "edit"])
+@pytest.mark.parametrize("stalled", ["send", "edit"])
 async def test_stalled_thinking_request_is_abandoned_not_cancelled(monkeypatch, caplog, stalled):
-    monkeypatch.setattr(bot, "THINKING_UPLOAD_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(bot, "THINKING_WAIT_SECONDS", 0.01)
     harness = AsyncMock()
     msg = message()
     status = SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
@@ -185,15 +223,15 @@ async def test_stalled_thinking_request_is_abandoned_not_cancelled(monkeypatch, 
     if stalled == "edit":
         status.edit = stall
 
-    async def send(content=None, file=None):
-        if file is not None and stalled == "upload":
+    async def send(content):
+        if content == str(LOADING) and stalled == "send":
             return await stall()
 
         return status
 
     msg.channel.send = AsyncMock(side_effect=send)
     harness.start.side_effect = model_run("ModelStarted")
-    plugin = discord_plugin(harness)
+    plugin = await ready_plugin(harness)
     await deliver(plugin, msg)
     msg.channel.send.assert_any_await("Created")
     assert "discord_thinking_failed" in caplog.text
@@ -210,14 +248,14 @@ async def until(condition):
 
 
 @pytest.mark.asyncio
-async def test_cancelled_request_deletes_thinking_message_without_cancelling_upload():
+async def test_cancelled_request_deletes_thinking_message_without_cancelling_send():
     harness = AsyncMock()
     msg = message()
     status = SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
     stall = Stall(result=status)
 
-    async def send(content=None, file=None):
-        return await stall() if file is not None else status
+    async def send(content):
+        return await stall() if content == str(LOADING) else status
 
     msg.channel.send = AsyncMock(side_effect=send)
 
@@ -226,7 +264,7 @@ async def test_cancelled_request_deletes_thinking_message_without_cancelling_upl
         raise asyncio.CancelledError
 
     harness.start.side_effect = model_run("ModelStarted", after=cancel)
-    plugin = discord_plugin(harness)
+    plugin = await ready_plugin(harness)
     with pytest.raises(asyncio.CancelledError):
         await deliver(plugin, msg)
 
@@ -237,24 +275,24 @@ async def test_cancelled_request_deletes_thinking_message_without_cancelling_upl
 
 
 @pytest.mark.asyncio
-async def test_cancelled_reply_deletes_upload_that_just_finished():
+async def test_cancelled_reply_deletes_message_that_just_finished():
     harness = AsyncMock()
     msg = message()
     status = SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
     stall = Stall(result=status)
 
-    async def send(content=None, file=None):
-        return await stall() if file is not None else status
+    async def send(content):
+        return await stall() if content == str(LOADING) else status
 
     msg.channel.send = AsyncMock(side_effect=send)
     harness.start.side_effect = model_run("ModelStarted")
-    plugin = discord_plugin(harness)
+    plugin = await ready_plugin(harness)
     handler = asyncio.create_task(plugin.on_message(msg))
     await asyncio.wait_for(stall.started.wait(), 1)
     for _ in range(5):
         await asyncio.sleep(0)
 
-    # The upload finishes in the same loop pass that cancels the waiting reply.
+    # The send finishes in the same loop pass that cancels the waiting reply.
     stall.released.set()
     handler.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -266,7 +304,7 @@ async def test_cancelled_reply_deletes_upload_that_just_finished():
 
 
 @pytest.mark.asyncio
-async def test_cancelled_request_reports_finished_upload_failure(caplog):
+async def test_cancelled_request_reports_finished_send_failure(caplog):
     harness = AsyncMock()
     msg = message()
     msg.channel.send = AsyncMock(side_effect=fail)
@@ -276,7 +314,7 @@ async def test_cancelled_request_reports_finished_upload_failure(caplog):
         raise asyncio.CancelledError
 
     harness.start.side_effect = model_run("ModelStarted", after=cancel)
-    plugin = discord_plugin(harness)
+    plugin = await ready_plugin(harness)
     with pytest.raises(asyncio.CancelledError):
         await deliver(plugin, msg)
 

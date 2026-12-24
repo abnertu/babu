@@ -135,7 +135,7 @@ A disabled plugin needs no credentials.
 2. Set `guild_id`, `channel_id` and the allowed `owner_user_ids`.
 3. Provide `DISCORD_TOKEN`.
 4. Enable the Message Content Intent for the bot.
-5. Give the bot the channel permissions to read messages, send messages and attach files.
+5. Give the bot the channel permissions to read messages and send messages.
 6. Start the bot:
 
 ```bash
@@ -143,7 +143,8 @@ uv run babu run
 ```
 
 An ordinary message from an allowed user in that channel starts a run.
-While the model runs, Babu shows an animated thinking message.
+While the model runs, Babu shows a loading animation. The reply replaces it.
+Babu adds the emoji `babu_loading` to its Discord application at the first start.
 These commands control your own runs:
 
 | Command | Effect |
