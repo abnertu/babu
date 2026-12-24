@@ -29,7 +29,7 @@ def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
     directory = tmp_path / "config/babu"
     directory.mkdir(parents=True)
     config = directory / "config.toml"
-    config.write_text(f'[llm]\nbase_url = "http://127.0.0.1:{server.server_port}/v1"\n')
+    config.write_text(f'[llm]\nbase_url = "http://127.0.0.1:{server.server_port}/v1"\nmodel = "fixture"\n')
     env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config"), "XDG_STATE_HOME": str(tmp_path / "state")}
 
     # The fixture uses its own loopback endpoint and the dependency's bundled CA defaults.

@@ -121,18 +121,57 @@ async def test_definite_notion_failure_reaches_real_harness_and_remains_a_failed
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "bad", [response("截斷", finish="length"), response(calls=[{"id": "bad", "function": {"name": "x", "arguments": "{"}}])]
+    ("bad", "status"),
+    [
+        (response("截斷", finish="length"), "exhausted"),
+        (response(calls=[{"id": "bad", "function": {"name": "x", "arguments": "{"}}]), "failed"),
+    ],
 )
-async def test_incomplete_or_malformed_model_response_cannot_complete_workflow(bad):
+async def test_incomplete_or_malformed_model_response_cannot_complete_workflow(bad, status):
     item = case()
-    item.expect.statuses = ["failed"]
+    item.expect.statuses = [status]
     item.expect.writes = []
     item.expect.required_tools = []
     item.expect.reply_contains = []
     result = await evaluate(item, [bad])
     assert result["automatic_checks_passed"]
-    assert result["states"][0]["status"] == "failed"
+    assert result["states"][0]["status"] == status
     assert result["client_calls"][0]["response"] == bad
+
+
+@pytest.mark.asyncio
+async def test_lookup_of_an_unconfigured_database_does_not_stop_the_run():
+    replies = [
+        response(calls=[tool("notion_get_database_info", {"database": "categories"})]),
+        response(calls=[tool()]),
+        response("任務已建立。"),
+    ]
+    result = await evaluate(case(), replies)
+    assert result["automatic_checks_passed"], result["checks"]
+    assert "categories" in result["client_calls"][1]["request"]["messages"][-1]["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "arguments", "dropped"),
+    [
+        (
+            "notion_create_task",
+            {"title": "繳水費", "due_at": "2026-10-26", "priority": "High", "project": "家務"},
+            {"priority", "project"},
+        ),
+        ("notion_add_transaction", {"title": "午餐", "amount": 150, "date": "2026-10-25", "category": "餐飲"}, {"category"}),
+    ],
+)
+async def test_model_learns_which_arguments_the_database_cannot_hold(name, arguments, dropped):
+    item = case()
+    item.notion.schemas["finance"]["properties"]["Date"] = {"type": "date"}
+    item.expect.writes = [{"properties": {"Name": {}}}]
+    item.expect.required_tools = [name]
+    result = await evaluate(item, [response(calls=[tool(name, arguments)]), response("任務已建立。")])
+    assert result["automatic_checks_passed"], result["checks"]
+    output = json.loads(result["client_calls"][1]["request"]["messages"][-1]["content"])
+    assert set(output["data"]["not_saved"]) == dropped
 
 
 @pytest.mark.asyncio
@@ -253,10 +292,13 @@ async def test_external_model_endpoint_is_rejected_before_any_model_request():
         )
 
 
-def test_module_cli_uses_explicit_suite_and_preserves_existing_output(tmp_path):
+@pytest.mark.parametrize("sampling", [{}, {"temperature": 0.5}])
+def test_module_cli_uses_explicit_suite_and_preserves_existing_output(tmp_path, sampling):
+    requests = []
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -289,6 +331,7 @@ def test_module_cli_uses_explicit_suite_and_preserves_existing_output(tmp_path):
         "fixture",
         "--seed",
         "11",
+        *(argument for name, value in sampling.items() for argument in (f"--{name}", str(value))),
     ]
     env = {"PATH": os.defpath, "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}
     try:
@@ -297,6 +340,7 @@ def test_module_cli_uses_explicit_suite_and_preserves_existing_output(tmp_path):
         report = json.loads(output.read_text())
         assert report["results"][0]["automatic_checks_passed"]
         assert len(report["suite_sha256"]) == 64
+        assert {key: value for key, value in requests[0].items() if key == "temperature"} == sampling
         previous = output.read_bytes()
         assert subprocess.run(command, capture_output=True, env=env, timeout=10).returncode != 0
         assert output.read_bytes() == previous

@@ -117,7 +117,7 @@ The `[harness]` section sets these limits:
 
 One session belongs to one authenticated principal and one session ID.
 A new run receives the recent completed turns of its session as history.
-By default, the history holds 20 messages from the last two hours.
+By default, the history holds 10 turns from the last two hours. A long history drops its oldest turns.
 An older turn leaves the history, but its run record stays in SQLite.
 
 The bundled [response preferences](src/babu/harness/default_preferences.md) require replies in Taiwanese Traditional Chinese.

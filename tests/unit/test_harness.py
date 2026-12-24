@@ -7,6 +7,7 @@ from babu.config import HarnessSettings
 from babu.harness.models import RunRequest, RunState, RunStatus
 from babu.harness.runner import RunRunner
 from babu.harness.store import RunStore, SessionBusyError
+from babu.llm.client import LLMLimitReached
 from babu.llm.models import AssistantResponse, ToolCall
 from babu.schemas.common import StrictModel, ToolResult
 from babu.storage.db import Database
@@ -400,3 +401,77 @@ async def test_tool_reasoning_counts_toward_context_budget(database):
     assert result.status == RunStatus.EXHAUSTED
     assert result.successful_tools == 1
     assert len(llm.histories) == 1
+
+
+@pytest.mark.asyncio
+async def test_tool_definitions_count_toward_context_budget(database):
+    async def handler(args, context):
+        return ToolResult.ok()
+
+    llm = ScriptedLLM([AssistantResponse(content="reply"), AssistantResponse(content="Should not run")])
+    harness = runner(database, llm, handler)
+    await harness.start(request())
+    prompt = sum(len(message["content"]) for message in llm.histories[0])
+    harness = runner(database, llm, handler, max_context_chars=prompt + 10)
+    result = await harness.start(request("event-2", "local:2"))
+    assert result.status == RunStatus.EXHAUSTED
+    assert result.content == "Context size limit reached."
+    assert len(llm.histories) == 1
+
+
+@pytest.mark.asyncio
+async def test_server_size_limit_exhausts_the_run_and_keeps_receipts(database):
+    class LimitedLLM(ScriptedLLM):
+        async def chat(self, messages, tools):
+            if not self.responses:
+                raise LLMLimitReached("Context size limit reached.")
+            return await super().chat(messages, tools)
+
+    async def handler(args, context):
+        return ToolResult.ok()
+
+    harness = runner(database, LimitedLLM([call()]), handler)
+    result = await harness.start(request())
+    assert result.status == RunStatus.EXHAUSTED
+    assert result.content == "Context size limit reached."
+    assert len(await harness.store.receipts(result.id, "local:1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_long_history_drops_its_oldest_turns(database):
+    async def handler(args, context):
+        return ToolResult.ok()
+
+    llm = ScriptedLLM([AssistantResponse(content=f"reply {index}") for index in range(4)])
+    harness = runner(database, llm, handler, max_context_chars=16000)
+    for index in range(3):
+        await harness.start(request(f"event-{index}", content=f"input {index} " + "x" * 4000))
+
+    result = await harness.start(request("event-3", content="now"))
+    assert result.status == RunStatus.COMPLETED
+    contents = [message["content"] for message in llm.histories[3]]
+    assert contents[2] == "reply 2"
+    assert contents[1].startswith("input 2 ")
+    assert contents[3:] == ["now"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("risk", [ToolRisk.WRITE_SAFE, ToolRisk.READ])
+async def test_history_shows_the_writes_of_earlier_runs(database, risk):
+    async def handler(args, context):
+        return ToolResult.ok({"task_id": "fixture-1"})
+
+    llm = ScriptedLLM([call("earlier"), AssistantResponse(content="done"), AssistantResponse(content="next")])
+    harness = runner(database, llm, handler, risk)
+    await harness.start(request())
+    await harness.start(request("event-2", content="again"))
+    earlier = llm.histories[2][1:-1]
+    if risk == ToolRisk.READ:
+        assert [message["role"] for message in earlier] == ["user", "assistant"]
+        return
+
+    assert [message["role"] for message in earlier] == ["user", "assistant", "tool", "assistant"]
+    assert json.loads(earlier[1]["tool_calls"][0]["function"]["arguments"]) == {"title": "earlier"}
+    assert earlier[2]["tool_call_id"] == earlier[1]["tool_calls"][0]["id"]
+    assert "fixture-1" in earlier[2]["content"]
+    assert earlier[3]["content"] == "done"

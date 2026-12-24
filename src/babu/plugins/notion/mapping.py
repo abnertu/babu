@@ -220,3 +220,13 @@ def _rich_text(value: str) -> list[dict[str, object]]:
     if position < len(value):
         result.append({"type": "text", "text": {"content": value[position:]}})
     return result or [{"type": "text", "text": {"content": ""}}]
+
+
+def report_not_saved(data: dict[str, object], requested: dict[str, object], names: dict[str, str], saved: dict[str, Any]) -> None:
+    """Name the requested arguments that the database has no property for.
+
+    Without the names, the model reports them to the user as saved.
+    """
+    missing = [argument for argument, value in requested.items() if value and names.get(argument) not in saved]
+    if missing:
+        data["not_saved"] = missing

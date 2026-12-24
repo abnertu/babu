@@ -175,7 +175,8 @@ class NotionPlugin:
                 if properties.get(key):
                     data_source_id = await self.schema_cache.get_relation_target_data_source_id(parent_id, properties[key])
             if not data_source_id:
-                return ToolResult.fail("DATABASE_NOT_FOUND", "No configured data source for this alias", requires_input=True)
+                # An answer, not a failure: a failure would stop the run for a detail that the user cannot supply.
+                return ToolResult.ok({"error": f"No data source is configured for '{alias}'. Continue without it."})
             if args.property:
                 return ToolResult.ok(await self.schema_cache.get_property_options(data_source_id, args.property))
             if alias in {"categories", "accounts", "projects"}:

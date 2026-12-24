@@ -10,12 +10,16 @@ class LLMUnavailable(Exception):
     """The OpenAI-compatible inference endpoint cannot be used."""
 
 
+class LLMLimitReached(LLMUnavailable):
+    """The request or its answer exceeds a size limit of the server. The message is for the user."""
+
+
 class LLMClient:
     def __init__(
         self,
         base_url: str,
         model: str,
-        temperature: float,
+        temperature: float | None,
         max_tokens: int,
         timeout: float = 60,
         client: httpx.AsyncClient | None = None,
@@ -42,14 +46,19 @@ class LLMClient:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [message.model_dump(exclude_none=True) for message in messages],
-            "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
+
         if tools:
             payload["tools"] = [{"type": "function", "function": tool.model_dump()} for tool in tools]
             payload["tool_choice"] = "auto"
         try:
             response = await self._client.post(f"{self.base_url}/chat/completions", json=payload)
+            if response.status_code == httpx.codes.BAD_REQUEST and _exceeds_context(response):
+                raise LLMLimitReached("Context size limit reached.")
+
             response.raise_for_status()
             body = response.json()
         except (httpx.HTTPError, ValueError) as exc:
@@ -57,8 +66,12 @@ class LLMClient:
             raise LLMUnavailable(f"LLM request failed:{status} ({type(exc).__name__})") from exc
         try:
             choice = body["choices"][0]
-            if choice.get("finish_reason") in {"length", "content_filter"}:
+            if choice.get("finish_reason") == "length":
+                raise LLMLimitReached("The model reached its output limit or the end of its context.")
+
+            if choice.get("finish_reason") == "content_filter":
                 raise ValueError("Incomplete model response")
+
             message = choice["message"]
             calls = [
                 ToolCall(
@@ -76,6 +89,14 @@ class LLMClient:
         except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
             raise LLMUnavailable(f"LLM returned malformed tool arguments ({type(exc).__name__})") from exc
         return result
+
+
+def _exceeds_context(response: httpx.Response) -> bool:
+    """Recognize the error of llama.cpp for a prompt that is larger than the context."""
+    try:
+        return bool(response.json()["error"]["type"] == "exceed_context_size_error")
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def _parse_arguments(value: str | dict[str, object]) -> dict[str, object]:

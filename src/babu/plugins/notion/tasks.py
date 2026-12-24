@@ -14,6 +14,7 @@ from .mapping import (
     paragraph_blocks,
     people_property,
     relation_property,
+    report_not_saved,
     rich_text_property,
     select_property,
     status_property,
@@ -69,7 +70,7 @@ class TaskService:
                 properties.update(date_range_property(p.get("due", "Due"), args.due_at, args.due_end_at))
             if args.status and p.get("status"):
                 properties.update(status_property(p["status"], args.status))
-            if args.priority:
+            if args.priority and p.get("priority"):
                 properties.update(status_property(p["priority"], args.priority.capitalize()))
             description_property = p.get("description") or p.get("note")
             if description and description_property:
@@ -105,14 +106,17 @@ class TaskService:
                 properties,
                 paragraph_blocks(args.body) if args.body else None,
             )
-            return ToolResult.ok(
-                {
-                    "task_id": page.get("id", ""),
-                    "title": args.title,
-                    "due_at": args.due_at.isoformat() if args.due_at else None,
-                    "body_written": bool(args.body),
-                }
-            )
+            data: dict[str, object] = {
+                "task_id": page.get("id", ""),
+                "title": args.title,
+                "due_at": args.due_at.isoformat() if args.due_at else None,
+                "body_written": bool(args.body),
+            }
+            requested = args.model_dump(exclude={"title", "due_at", "due_end_at", "body"})
+            names = {**p, "assignee_user_ids": p.get("assignee", ""), "description": description_property or ""}
+            report_not_saved(data, requested, names, properties)
+
+            return ToolResult.ok(data)
         except NotionError as exc:
             return exc.result()
 

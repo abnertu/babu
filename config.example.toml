@@ -1,20 +1,14 @@
-[harness]
-timezone = "Asia/Taipei"
-max_model_calls = 6
-max_tool_calls = 10
-run_timeout_seconds = 180
-tool_timeout_seconds = 30
-# state_dir defaults to $XDG_STATE_HOME/babu or ~/.local/state/babu.
-# instructions_path = "~/.config/babu/instructions.md"
-# Convert reply sentences that contain Simplified-only characters: s2t, s2tw or s2hk.
-# output_conversion = "s2tw"
+# docs/reference/configuration.md lists each setting with its default and its limits.
 
 [llm]
 base_url = "http://127.0.0.1:8080/v1"
-model = "Qwen3.6-35B-A3B"
-temperature = 0.2
-max_tokens = 4096
-timeout_seconds = 60
+# A name from the /v1/models list of your server.
+model = "Qwen4-35B-A3B"
+
+[harness]
+timezone = "Asia/Taipei"
+# instructions_path = "~/.config/babu/instructions.md"
+# output_conversion = "s2tw"
 
 # Enable only the plugins you need. Disabled plugins require no credentials.
 [plugins.discord]

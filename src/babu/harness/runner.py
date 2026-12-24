@@ -20,7 +20,8 @@ from babu.harness.models import (
 )
 from babu.harness.prompt import MISSING_REPLY, system_prompt
 from babu.harness.store import RunCancelled, RunStore
-from babu.llm.models import Message
+from babu.llm.client import LLMLimitReached
+from babu.llm.models import Message, ToolDefinition
 from babu.llm.protocol import ChatClient
 from babu.schemas.common import ToolResult
 from babu.tools.base import ToolRisk
@@ -28,6 +29,16 @@ from babu.tools.executor import ToolExecutor
 from babu.tools.registry import ToolNotFound, ToolRegistry
 
 logger = logging.getLogger(__name__)
+
+
+def _context_chars(messages: list[Message], definitions: list[ToolDefinition]) -> int:
+    """Count the characters that a model request puts in the context."""
+    tools = json.dumps([definition.model_dump() for definition in definitions], ensure_ascii=False) if definitions else ""
+
+    return len(tools) + sum(
+        len(message.content or "") + len(message.reasoning_content or "") + len(json.dumps(message.tool_calls or []))
+        for message in messages
+    )
 
 
 class RunRunner:
@@ -84,27 +95,52 @@ class RunRunner:
                         self.settings.session_ttl_seconds,
                         self.settings.history_messages // 2,
                     )
-                    for previous in history:
-                        state.messages.extend(
-                            [
-                                Message(
-                                    role="user",
-                                    content="\n\n".join(
-                                        message.content or ""
-                                        for message in previous.messages[previous.history_length :]
-                                        if message.role == "user"
-                                    ),
-                                ),
-                                Message(role="assistant", content=previous.content),
-                            ]
-                        )
+                    turns = [await self._turn(previous) for previous in history]
+                    question = Message(role="user", content=request.content)
+                    # The run needs the other half for its own tool results.
+                    budget = self.settings.max_context_chars // 2
+                    budget -= _context_chars([*state.messages, question], self.registry.definitions())
+                    while turns and _context_chars(sum(turns, []), []) > budget:
+                        turns.pop(0)
+
+                    state.messages.extend(sum(turns, []))
                     state.history_length = len(state.messages)
-                    state.messages.append(Message(role="user", content=request.content))
+                    state.messages.append(question)
                     await self.store.create(state)
                     await self._emit(state, "RunStarted", sink)
                 return await self._drive(state, sink)
             finally:
                 await self.store.release(owner)
+
+    async def _turn(self, previous: RunState) -> list[Message]:
+        """Replay an earlier run as its input, its completed writes and its reply.
+
+        Without the writes, the model denies them in a later reply. Reads stay out, because
+        their results are old.
+        """
+        questions = [message.content or "" for message in previous.messages[previous.history_length :] if message.role == "user"]
+        turn = [Message(role="user", content="\n\n".join(questions))]
+        for operation, name, arguments, result in await self.store.completed_writes(previous.id):
+            function = {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}
+            turn += [
+                Message(role="assistant", tool_calls=[{"id": operation, "type": "function", "function": function}]),
+                Message(role="tool", tool_call_id=operation, content=self._model_output(operation, result)),
+            ]
+
+        return [*turn, Message(role="assistant", content=previous.content)]
+
+    def _model_output(self, operation: str, result: ToolResult) -> str:
+        """Return a tool result for the model. The execution ledger keeps the full receipt."""
+        raw = result.model_dump_json()
+        if len(raw.encode()) <= self.settings.max_tool_result_bytes:
+            return raw
+
+        return ToolResult(
+            success=result.success,
+            data={"receipt": operation, "output_omitted": True},
+            error_code=result.error_code,
+            requires_input=result.requires_input,
+        ).model_dump_json()
 
     async def resume(
         self,
@@ -198,18 +234,13 @@ class RunRunner:
                         return await self._finish(
                             state, RunStatus.EXHAUSTED, "Model call budget exhausted. Completed actions are preserved.", sink
                         )
-                    if (
-                        sum(
-                            len(m.content or "") + len(m.reasoning_content or "") + len(json.dumps(m.tool_calls or []))
-                            for m in state.messages
-                        )
-                        > self.settings.max_context_chars
-                    ):
+                    definitions = self.registry.definitions()
+                    if _context_chars(state.messages, definitions) > self.settings.max_context_chars:
                         return await self._finish(state, RunStatus.EXHAUSTED, "Context size limit reached.", sink)
                     state.model_calls += 1
                     await self.store.save(state)
                     await self._emit(state, "ModelStarted", sink, model_call=state.model_calls)
-                    response = await self.llm.chat(state.messages, self.registry.definitions())
+                    response = await self.llm.chat(state.messages, definitions)
                     if not response.tool_calls:
                         reply = (response.content or "").strip()
                         retry = state.model_calls < self.settings.max_model_calls and state.messages[-1].content != MISSING_REPLY
@@ -250,6 +281,8 @@ class RunRunner:
                     state, RunStatus.OUTCOME_UNKNOWN, "Run deadline interrupted a write; verify its external outcome.", sink
                 )
             return await self._finish(state, RunStatus.EXHAUSTED, "Run time budget exhausted; inspect completed actions.", sink)
+        except LLMLimitReached as exc:
+            return await self._finish(state, RunStatus.EXHAUSTED, str(exc), sink)
         except asyncio.CancelledError:
             await self._emit(state, "RunInterrupted", None)
             raise
@@ -344,16 +377,7 @@ class RunRunner:
                 await self.store.save(state)
                 await self._emit(state, "OutcomeUnknown", sink, operation_id=operation, tool=call.name)
                 return True
-            raw = result.model_dump_json()
-            if len(raw.encode()) > self.settings.max_tool_result_bytes:
-                # The full receipt stays in the execution ledger; the model gets a bounded summary.
-                raw = ToolResult(
-                    success=result.success,
-                    data={"receipt": operation, "output_omitted": True},
-                    error_code=result.error_code,
-                    requires_input=result.requires_input,
-                ).model_dump_json()
-            state.messages.append(Message(role="tool", tool_call_id=call.id, content=raw))
+            state.messages.append(Message(role="tool", tool_call_id=call.id, content=self._model_output(operation, result)))
             state.tool_calls += 1
             state.cursor += 1
             if result.success:

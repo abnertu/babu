@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 
 class StrictModel(BaseModel):
@@ -37,9 +37,9 @@ class HarnessSettings(StrictModel):
     max_model_calls: Annotated[int, Field(gt=0, le=100)] = 6
     max_tool_calls: Annotated[int, Field(gt=0, le=100)] = 10
     max_input_chars: Annotated[int, Field(gt=0, le=1000000)] = 16000
-    max_context_chars: Annotated[int, Field(gt=0, le=1000000)] = 64000
+    max_context_chars: Annotated[int, Field(gt=0, le=1000000)] = 48000
     max_tool_result_bytes: Annotated[int, Field(gt=256, le=1000000)] = 32768
-    run_timeout_seconds: Annotated[float, Field(gt=0, le=3600)] = 180
+    run_timeout_seconds: Annotated[float, Field(gt=0, le=3600)] = 900
     tool_timeout_seconds: Annotated[float, Field(gt=0, le=600)] = 30
     history_messages: Annotated[int, Field(ge=0, le=100)] = 20
     session_ttl_seconds: Annotated[int, Field(gt=0)] = 7200
@@ -59,16 +59,22 @@ class HarnessSettings(StrictModel):
 
 class LLMSettings(StrictModel):
     base_url: HttpUrl = HttpUrl("http://127.0.0.1:8080/v1")
-    model: str = "Qwen3.6-35B-A3B"
-    temperature: Annotated[float, Field(ge=0, le=2)] = 0.2
-    max_tokens: Annotated[int, Field(gt=0)] = 4096
-    timeout_seconds: Annotated[float, Field(gt=0)] = 60
+    model: Annotated[str, Field(min_length=1)]
+    temperature: Annotated[float, Field(ge=0, le=2)] | None = None
+    max_tokens: Annotated[int, Field(gt=0)] = 8192
+    timeout_seconds: Annotated[float, Field(gt=0)] = 600
 
 
 class ApplicationConfig(StrictModel):
     harness: HarnessSettings = Field(default_factory=HarnessSettings)
-    llm: LLMSettings = Field(default_factory=LLMSettings)
+    llm: LLMSettings
     plugins: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def report_the_missing_model(cls, value: Any) -> Any:
+        """Name llm.model, not llm, when the whole table is missing."""
+        return {"llm": {}, **value} if isinstance(value, dict) else value
 
     @classmethod
     def from_toml(cls, path: Path | None = None) -> "ApplicationConfig":

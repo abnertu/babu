@@ -286,8 +286,8 @@ async def evaluate_case(
     base_url: str,
     model: str,
     settings: HarnessSettings,
-    temperature: float = 0.2,
-    max_tokens: int = 4096,
+    temperature: float | None = None,
+    max_tokens: int = 8192,
     timeout: float = 600,
     seed: int | None = None,
     model_transport: httpx.AsyncBaseTransport | None = None,
@@ -419,13 +419,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--seed", type=int)
-    parser.add_argument("--temperature", type=float, default=0.2)
-    parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--temperature", type=float)
+    parser.add_argument("--max-tokens", type=int, default=8192)
     parser.add_argument("--timeout", type=float, default=600)
     parser.add_argument("--run-timeout", type=float, default=900)
     parser.add_argument("--output-conversion", choices=["s2t", "s2tw", "s2hk"], default="s2tw")
     args = parser.parse_args(argv)
-    if not 0 <= args.temperature <= 2 or args.max_tokens <= 0 or args.timeout <= 0:
+    if not 0 <= (args.temperature or 0) <= 2 or args.max_tokens <= 0 or args.timeout <= 0:
         parser.error("invalid temperature, token budget or timeout")
     raw = args.cases.read_bytes()
     suite = Suite.model_validate_json(raw)

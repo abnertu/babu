@@ -11,11 +11,19 @@ A source event identifies one immutable request. Reuse with different input or o
 ## Checkpoints and receipts
 
 The runner persists each model tool-call batch before starting its tools.
-It retains separate `reasoning_content` for subsequent tool turns and counts it toward the context character limit. Every operation gets a stable `<run-id>:<tool-index>` ID, and its write classification is saved independently of the current plugin set. Its intent is committed before invocation, and its complete result is committed before the run advances its cursor. Full receipts remain in SQLite when model-visible output is shortened; inspect them with `babu show RUN_ID --receipts`.
+It retains separate `reasoning_content` for subsequent tool turns. The context character limit counts the messages, that reasoning and the tool definitions. Every operation gets a stable `<run-id>:<tool-index>` ID, and its write classification is saved independently of the current plugin set. Its intent is committed before invocation, and its complete result is committed before the run advances its cursor. Full receipts remain in SQLite when model-visible output is shortened; inspect them with `babu show RUN_ID --receipts`.
 
 After an interruption, completed receipts are reused without repeating the corresponding action. An interrupted read can be retried. An interrupted write without a completed receipt stops as `outcome_unknown`; SQLite cannot atomically commit a remote Notion write. The optional Notion `properties.external_id` mapping records the operation ID for manual investigation. Babu does not automatically reconcile uncertain Notion writes or promise exactly-once remote execution.
 
 Same-process requests for one session are serialized. Cross-process session leases reject competing execution. A crashed process's lease expires after the configured run timeout plus 60 seconds; resume after expiry. Each active execution has a deadline shorter than its lease. No background worker automatically resumes runs at startup: use `resume`, or redeliver the original source event.
+
+## Session history
+
+A new run receives the recent completed turns of its session: the input, the completed writes with their results, and the reply.
+Without the writes, a model denies its earlier actions.
+Reads stay out, because their results are old.
+The history, the new input and the tool definitions together fill at most half of the context character limit.
+The oldest turns go first. The other half stays free for the tool results of the run.
 
 ## Waiting and stopping
 
@@ -25,7 +33,7 @@ Same-process requests for one session are serialized. Cross-process session leas
 
 An empty model response gets one system request for the final reply while the model call budget allows it. A second empty response finishes as `Completed.`. The configured output conversion applies to the final model reply before it is stored.
 
-`completed`, `partial`, `failed`, `exhausted`, and `cancelled` are terminal states. `partial` records a final model answer after a tool error. Budget exhaustion preserves successful receipts and reports the limit explicitly. Cancellation prevents subsequent tool dispatch and cannot undo an action already in flight. It does not roll back completed external writes.
+`completed`, `partial`, `failed`, `exhausted`, and `cancelled` are terminal states. `partial` records a final model answer after a tool error. Budget exhaustion preserves successful receipts and reports the limit explicitly. This includes the context and output limits that the model server reports. Cancellation prevents subsequent tool dispatch and cannot undo an action already in flight. It does not roll back completed external writes.
 
 ## Plugin contracts
 

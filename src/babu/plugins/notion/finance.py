@@ -11,6 +11,7 @@ from .mapping import (
     merge,
     number_property,
     relation_property,
+    report_not_saved,
     select_property,
     title_property,
 )
@@ -91,9 +92,16 @@ class FinanceService:
 
                 properties.update(rich_text_property(p["external_id"], external_id))
             page = await self.client.create_page(self.data_source_id, properties)
-            return ToolResult.ok(
-                {"expense_id": page.get("id", ""), "title": args.title, "amount": str(args.amount), "date": args.date.isoformat()}
-            )
+            data: dict[str, object] = {
+                "expense_id": page.get("id", ""),
+                "title": args.title,
+                "amount": str(args.amount),
+                "date": args.date.isoformat(),
+            }
+            requested = args.model_dump(include={"category", "account", "type"}, exclude_defaults=True)
+            report_not_saved(data, requested, p, properties)
+
+            return ToolResult.ok(data)
         except NotionError as exc:
             return exc.result()
 

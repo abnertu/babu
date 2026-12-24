@@ -201,6 +201,20 @@ class RunStore:
             )
             await session.commit()
 
+    async def completed_writes(self, run_id: str) -> list[tuple[str, str, dict[str, object], ToolResult]]:
+        """Return the operation ID, tool, arguments and result of each finished write, in order."""
+        query = select(ExecutionRecord).where(
+            ExecutionRecord.run_id == run_id, ExecutionRecord.writes, ExecutionRecord.status == "completed"
+        )
+        async with self.database.session() as session:
+            rows = (await session.execute(query)).scalars().all()
+
+        return [
+            (row.id, row.tool_name, json.loads(row.arguments_json), ToolResult.model_validate_json(row.result_json))
+            for row in sorted(rows, key=lambda row: int(row.id.rpartition(":")[2]))
+            if row.result_json
+        ]
+
     async def receipts(self, run_id: str, principal_id: str) -> list[dict[str, object]]:
         await self.get(run_id, principal_id)
         async with self.database.session() as session:

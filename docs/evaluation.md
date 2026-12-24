@@ -8,7 +8,7 @@ Use synthetic data only.
 uv run python -m babu.evaluation \
   --base-url http://127.0.0.1:18080/v1 --model MODEL:PROFILE \
   --cases /var/tmp/babu-cases.json --output /var/tmp/babu-result.json \
-  --seed 11 --max-tokens 4096 --run-timeout 900
+  --seed 11
 ```
 
 The evaluator uses the real client, runner, policy, schemas, receipts, and Notion plugin.
