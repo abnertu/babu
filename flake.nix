@@ -25,6 +25,7 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       pyproject-nix,
       uv2nix,
@@ -180,6 +181,9 @@
             touch "$out"
           '';
 
+          # Evaluation alone does not show that the shell builds.
+          development = self.devShells.${system}.default;
+
           quality =
             pkgs.runCommand "babu-quality-check"
               {
@@ -206,7 +210,13 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$REPO_ROOT"; };
-          pythonSet = pythonSets.${system}.overrideScope editableOverlay;
+          pythonSet = (pythonSets.${system}.overrideScope editableOverlay).overrideScope (
+            final: previous: {
+              babu = previous.babu.overrideAttrs (old: {
+                nativeBuildInputs = old.nativeBuildInputs ++ final.resolveBuildSystem { editables = [ ]; };
+              });
+            }
+          );
           environment = pythonSet.mkVirtualEnv "babu-dev" workspace.deps.all;
         in
         {
