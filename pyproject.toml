@@ -33,9 +33,25 @@ target-version = "py313"
 extend-exclude = ["scripts/blank-lines.py"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+select = [
+  "E",
+  "W",
+  "F",
+  "I",
+  "B",
+  "UP",
+  "SIM",
+  "RUF",
+  "C901",
+  "PLR0911",
+  "PLR0912",
+  "PLR0915",
+]
 # Full-width punctuation belongs to the Chinese text of prompts and fixtures.
 allowed-confusables = ["，", "：", "？", "！", "（", "）", "；"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
