@@ -113,7 +113,10 @@ class RunRunner:
                     await self.store.create(state)
                     await self._emit(state, "RunStarted", sink)
 
-                return await self._drive(state, sink)
+                try:
+                    return await self._drive(state, sink)
+                except RunCancelled:
+                    return await self.store.get(state.id, request.principal_id)
             finally:
                 await self.store.release(owner)
 
@@ -190,6 +193,8 @@ class RunRunner:
                 await self._emit(state, "RunResumed", sink)
 
                 return await self._drive(state, sink)
+            except RunCancelled:
+                return await self.store.get(run_id, principal_id)
             finally:
                 await self.store.release(owner)
 
@@ -227,7 +232,8 @@ class RunRunner:
         try:
             return await self._advance(state, sink, elapsed)
         except RunCancelled:
-            return await self.store.get(state.id, state.request.principal_id)
+            # start and resume return the cancelled run.
+            raise
         except TimeoutError:
             status, content = RunStatus.EXHAUSTED, "Run time budget exhausted; inspect completed actions."
             if await self._uncertain_write(state):

@@ -634,3 +634,30 @@ async def test_failure_after_a_write_starts_is_unknown(database):
     result = await harness.start(request())
     assert result.status == RunStatus.OUTCOME_UNKNOWN
     assert result.content == "An interrupted write requires external verification."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moment", ["RunStarted", "ApprovalGranted", "RunResumed"])
+async def test_cancellation_before_the_run_advances_returns_the_cancelled_run(database, moment):
+    executed = []
+
+    async def handler(args, context):
+        executed.append(args.title)
+        return ToolResult.ok()
+
+    llm = ScriptedLLM([call()])
+    harness = runner(database, llm, handler, ToolRisk.WRITE_SENSITIVE)
+
+    async def cancel(event):
+        if event.kind == moment:
+            await harness.cancel(event.run_id, "local:1")
+
+    result = await harness.start(request(), cancel)
+    if moment != "RunStarted":
+        assert result.status == RunStatus.AWAITING_APPROVAL
+        result = await harness.resume(result.id, "local:1", approved=True, sink=cancel)
+
+    assert result.status == RunStatus.CANCELLED
+    assert result.content == "Run cancelled. Already completed external actions are preserved."
+    assert len(llm.histories) == (0 if moment == "RunStarted" else 1)
+    assert executed == []
