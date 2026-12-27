@@ -50,7 +50,8 @@
           ]
         )
       );
-      # Ruff and mypy come from uv.lock, the other tools from nixpkgs.
+      # Ruff and mypy come from uv.lock, the other tools from nixpkgs. Rumdl also checks relative links and anchors.
+      # No tool checks .env.example, which holds two placeholders, and the lock files, which other tools write.
       lintTools = pkgs: [
         pkgs.actionlint
         pkgs.deadnix

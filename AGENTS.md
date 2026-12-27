@@ -1,73 +1,98 @@
 # AGENTS Instructions
 
+## Secrets
+
+- Never read or print tokens, environment files or database contents.
+- Keep them out of Git, command arguments, logs and error messages.
+- Use synthetic values in tests and fixtures.
+
 ## Git
 
 - Write commits in [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) format.
+- Start the type, the scope and the description in lowercase. Keep the case of code identifiers and proper nouns.
 - For a non-trivial change, write a commit body that explains why.
 - Mark a breaking change with `!` and a `BREAKING CHANGE:` footer.
-- Author commits as the user alone, without `Co-Authored-By` or other co-author trailers.
+- Author commits as the user alone. Add no agent trailers or links, such as `Co-Authored-By` or a session URL.
 - Commit as the plan progresses.
 - Before you push, squash related commits into one commit to keep the history clean.
-- Push only after the user approves that push.
-- Version releases with [Semantic Versioning 2.0.0](https://semver.org/).
+- Push only after the user approves that push. A push is public and starts pipelines.
 
 ## Tests
 
 - Add a test to the repo only when it guards behavior that no existing test covers.
-- The test must fail when that behavior breaks.
-- Weigh this before you add each test.
+- The test must fail when that behavior breaks. Weigh this before you add each test. A test that cannot fail hides the break that it claims to guard.
 - Run throwaway tests freely to check your work.
-- Keep throwaway tests out of the repo unless they meet the admission rule.
+- Keep throwaway tests out of the repo unless they meet the bar above.
 - Prioritize schema validation, authorization, and status replies.
 - Prioritize LLM parsing, tool-loop serialization, policy, and Notion task mapping.
 - Use fakes or mock transports for Notion writes and external model calls.
 
-Run before handoff, including documentation changes. `nix flake check` runs the tests, each formatter, each linter and the stale check of the reference:
+## Validation
 
-```bash
-nix fmt
-uv run python scripts/generate_reference.py
-uv run pytest -q
-nix flake check --show-trace --print-build-logs
-nix build --no-link --show-trace --print-build-logs .#babu
-git diff --check
-```
+- Load the `code-quality` skill before you change code.
+- Run these commands before handoff, including documentation changes. `nix flake check` runs the tests, each formatter, each linter, the link check and the stale check of the reference:
+
+  ```bash
+  nix fmt
+  uv run python scripts/generate_reference.py
+  uv run pytest -q
+  nix flake check --show-trace --print-build-logs
+  nix build --no-link --show-trace --print-build-logs .#babu
+  git diff --check
+  ```
 
 ## CI
 
 - Keep a CI check only when it catches a concrete failure that no existing check covers.
 - Identify that failure before you add or keep the check.
-- Apply the test admission rule to CI checks too.
+- Apply the test rules to CI checks too.
 - Run the repo's entry points against real inputs or isolated fixtures.
-- Reject duplicate checks, source-text assertions, copied inventories, and checks that only prove that a command or file exists.
-- Name each workflow, job, and step by its target and its action.
+- Reject duplicate checks, source-text assertions, copied inventories and checks that only prove that a command or file exists. Such a check adds run time and catches no failure.
 - Propagate command failures.
-- Count a missing prerequisite or skipped required coverage as a failure.
+- Count a missing prerequisite or skipped required coverage as a failure. A skipped check otherwise reports success.
 - After you change these rules, audit the repo against them.
-- Validate changes locally.
-- Then verify the required CI on the pushed commit.
+- Validate changes locally. Then verify the required CI on the pushed commit. The CI environment differs from the local one.
+- Set a time limit for each job, such as `timeout-minutes` or `timeout`. A hung job otherwise holds a runner until the host limit.
 - Report each uncovered contract and each unavailable check.
+- Name CI files in kebab-case by purpose, such as `deploy-production.yml`.
+- Keep reserved host filenames, including `.gitlab-ci.yml`.
+- Name workflows in Title Case, such as `Deploy Production`.
+- Keep the repository name out of workflow names.
+- Name the workflow that validates the whole repository by its action alone, such as `Validate`.
+- Name job IDs in snake_case, such as `build_image`.
+- Preserve proper nouns and code identifiers when applying case.
+- Prefer a specific purpose, such as `deploy-production.yml`, over a vague name, such as `production.yml`.
+- Omit redundant host or artifact words, as in `github-action-build.yml` and `build-workflow.yml`.
+- Name each workflow, job and step by its target and action.
+- Keep job display names unique within the repository. Required checks select a job by its name.
+- Update dispatch references, dependencies, release gates, required check contexts and badges together when renaming CI artifacts.
+- Run the checks in a workflow on `pull_request` and on `push` to branches.
+- In a workflow with a `paths` filter, include each local action and each reusable workflow that the workflow uses. A change to one of them then starts the workflow.
+- Start each GitHub step name with a verb, such as `Install Dependencies` or `Run Tests`.
 
 ## Docs
 
-- Keep each doc concise and plain.
-- Make each sentence carry information.
-- Write English docs in US English, to the [ASD-STE100](https://www.asd-ste100.org/) writing rules.
-- Limit each instruction to 20 words and each description to 25 words.
-- Give one instruction in each sentence.
-- Write instructions in the imperative and in the active voice.
-- Use one word for one meaning, and one meaning for one word.
-- Review each sentence over these limits.
-- Split it if it holds more than one instruction or fact.
-- A list of items can stay in one sentence.
-- Make a bullet list from more than five items.
+- Keep each doc concise and plain. Each sentence must carry information.
+- Write only standing rules in `AGENTS.md`. A standing rule changes how an agent does later, unrelated tasks.
+- Record a fact about one place or one failure at its source: a code comment, a test, a commit body, an ADR or an issue.
+- Generate a reference for options, commands and an API from the code. Write Markdown by hand only for content that no declaration holds. A hand-copied table goes stale.
+- Give the reason of a rule in the same list item, when an agent cannot derive it. The reason decides the cases that the rule does not name.
+- Write English docs in US English, to the [ASD-STE100](https://www.asd-ste100.org/) writing rules:
+  - Give one instruction in each sentence.
+  - Write instructions in the imperative and in the active voice.
+  - Use one word for one meaning, and one meaning for one word.
+  - An instruction has 20 words or fewer. A description has 25 words or fewer.
+- Review each sentence over these limits. Split it if it holds more than one instruction or fact.
+- Use a numbered list for three or more instructions in a fixed order, also across sentences.
+- Write a set of full-sentence items, or of more than five items, as a bullet list. Otherwise, the set can stay in one sentence, even when the sentence is over the limits.
 - Write a non-English doc in two passes:
   1. Write an English draft to these rules.
-  2. Translate the draft. Keep its sentence boundaries and one term for each concept.
-     Keep commands, paths and code unchanged. Use the natural word order of the target language.
+  2. Translate the draft:
+     1. Keep its sentence boundaries and one term for each concept.
+     2. Keep commands, paths and code unchanged.
+     3. Use the natural word order of the target language.
 - Update `README.md` when public behavior, configuration, deployment, or validation commands change.
 - Keep implementation history outside repository documentation.
-- Load the `code-quality` skill before you change code.
 - Declare each setting, command and tool with a description. `docs/reference/` comes from these declarations.
 - Treat a tool description as model input. Evaluate the model after you change one.
 - Read `docs/reference/configuration.md` before changing configuration or setup instructions.
@@ -82,7 +107,6 @@ git diff --check
 - Add capabilities through the explicit tool registry.
 - Validate arguments with Pydantic schemas.
 - Do not add arbitrary shell, filesystem, HTTP, or Notion capabilities to the LLM.
-- Keep environment files, tokens, and database contents out of output, commits, logs, and tests.
 - Preserve production configuration and runtime data, including deployments at `/etc/babu` and `/var/lib/babu`.
 
 ## Deployment
