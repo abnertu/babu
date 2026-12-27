@@ -661,3 +661,23 @@ async def test_cancellation_before_the_run_advances_returns_the_cancelled_run(da
     assert result.content == "Run cancelled. Already completed external actions are preserved."
     assert len(llm.histories) == (0 if moment == "RunStarted" else 1)
     assert executed == []
+
+
+@pytest.mark.asyncio
+async def test_unsaved_approval_request_fails_the_run(database):
+    class BrokenRequest(RunStore):
+        async def save(self, state):
+            if state.status == RunStatus.AWAITING_APPROVAL:
+                raise ValueError("cannot serialize")
+
+            await super().save(state)
+
+    async def handler(args, context):
+        raise AssertionError("No tool should execute")
+
+    # A run that continued would store this request beside the ID of the next operation.
+    llm = ScriptedLLM([batch(("task", "first"), ("task", "second"))])
+    harness = runner(database, llm, handler, ToolRisk.WRITE_SENSITIVE, store=BrokenRequest(database))
+    result = await harness.start(request())
+    assert result.status == RunStatus.FAILED
+    assert await harness.store.receipts(result.id, "local:1") == []
