@@ -7,6 +7,7 @@ import hashlib
 import json
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
@@ -28,6 +29,8 @@ from babu.storage.db import Database
 from babu.tools.executor import ToolExecutor
 from babu.tools.policy import Policy
 from babu.tools.registry import ToolRegistry
+
+PRINCIPAL = "evaluation:synthetic"
 
 
 class Step(StrictModel):
@@ -152,6 +155,16 @@ def write_check(expected: list[dict[str, Any]], actual: list[dict[str, Any]]) ->
     return complete and not remaining, bool(remaining)
 
 
+FILTER_OPERATORS: dict[str, Callable[[Any, Any], bool]] = {
+    "equals": lambda value, wanted: value == wanted,
+    "does_not_equal": lambda value, wanted: value != wanted,
+    "contains": lambda value, wanted: wanted.casefold() in str(value or "").casefold(),
+    "on_or_after": lambda value, wanted: value is not None and str(value)[:10] >= wanted,
+    "on_or_before": lambda value, wanted: value is not None and str(value)[:10] <= wanted,
+    "is_empty": lambda value, wanted: (value is None or value == "" or value == []) == wanted,
+}
+
+
 def matches(page: dict[str, Any], condition: dict[str, Any]) -> bool:
     if not condition:
         return True
@@ -165,22 +178,10 @@ def matches(page: dict[str, Any], condition: dict[str, Any]) -> bool:
     value = property_value(page.get("properties", {}).get(condition["property"], {}))
     operations = next(value for key, value in condition.items() if key != "property")
     for operator, wanted in operations.items():
-        if operator == "equals":
-            result = value == wanted
-        elif operator == "does_not_equal":
-            result = value != wanted
-        elif operator == "contains":
-            result = wanted.casefold() in str(value or "").casefold()
-        elif operator == "on_or_after":
-            result = value is not None and str(value)[:10] >= wanted
-        elif operator == "on_or_before":
-            result = value is not None and str(value)[:10] <= wanted
-        elif operator == "is_empty":
-            result = (value is None or value == "" or value == []) == wanted
-        else:
+        if operator not in FILTER_OPERATORS:
             raise ValueError(f"unsupported fixture filter: {operator}")
 
-        if not result:
+        if not FILTER_OPERATORS[operator](value, wanted):
             return False
 
     return True
@@ -212,66 +213,74 @@ class FakeNotion:
         body = json.loads(request.content) if request.content else {}
         record: dict[str, Any] = {"method": request.method, "path": path, "body": body}
         self.requests.append(record)
+        response = self._fault(request.method, path)
+        if response is None:
+            response = self._route(request.method, path, body)
+
+        if response is None:
+            record["status"] = 400
+            raise ValueError(f"unsupported fixture request: {request.method} {path}")
+
+        record["status"] = response.status_code
+
+        return response
+
+    def _fault(self, method: str, path: str) -> httpx.Response | None:
         for index, fault in enumerate(self.fixture.faults):
-            if request.method == fault.method and path == fault.path:
+            if method == fault.method and path == fault.path:
                 occurrence = self._fault_calls[index]
                 self._fault_calls[index] += 1
                 if fault.after <= occurrence < fault.after + fault.occurrences:
-                    record["status"] = fault.status
                     return httpx.Response(
                         fault.status, json={"message": "Synthetic fixture failure"}, headers={"Retry-After": "0"}
                     )
 
-        parts = path.strip("/").split("/")
-        if len(parts) == 2 and parts[0] == "data_sources" and request.method == "GET":
-            source = parts[1]
-            record["status"] = 200 if source in self.fixture.schemas else 404
+        return None
 
-            return httpx.Response(record["status"], json=self.fixture.schemas.get(source, {}))
+    def _route(self, method: str, path: str, body: dict[str, Any]) -> httpx.Response | None:
+        match method, path.strip("/").split("/"):
+            case "GET", ["data_sources", source]:
+                return httpx.Response(200 if source in self.fixture.schemas else 404, json=self.fixture.schemas.get(source, {}))
+            case "POST", ["data_sources", source, "query"]:
+                return self._query(source, body)
+            case "POST", _ if path == "/pages":
+                return self._create_page(body)
+            case _:
+                return None
 
-        if len(parts) == 3 and parts[0] == "data_sources" and parts[2] == "query" and request.method == "POST":
-            source = parts[1]
-            if source not in self.fixture.schemas:
-                record["status"] = 404
-                return httpx.Response(404, json={"message": "Unknown synthetic data source"})
+    def _query(self, source: str, body: dict[str, Any]) -> httpx.Response:
+        if source not in self.fixture.schemas:
+            return httpx.Response(404, json={"message": "Unknown synthetic data source"})
 
-            selected = [page for page in self.pages.get(source, []) if matches(page, body.get("filter", {}))]
-            for sort in reversed(body.get("sorts", [])):
-                selected.sort(
-                    key=lambda page: str(property_value(page.get("properties", {}).get(sort["property"], {})) or ""),
-                    reverse=sort.get("direction") == "descending",
-                )
+        selected = [page for page in self.pages.get(source, []) if matches(page, body.get("filter", {}))]
+        for sort in reversed(body.get("sorts", [])):
+            selected.sort(
+                key=lambda page: str(property_value(page.get("properties", {}).get(sort["property"], {})) or ""),
+                reverse=sort.get("direction") == "descending",
+            )
 
-            size = int(body.get("page_size", 100))
-            record["status"] = 200
+        size = int(body.get("page_size", 100))
 
-            return httpx.Response(200, json={"results": selected[:size], "has_more": len(selected) > size, "next_cursor": None})
+        return httpx.Response(200, json={"results": selected[:size], "has_more": len(selected) > size, "next_cursor": None})
 
-        if path == "/pages" and request.method == "POST":
-            source = body.get("parent", {}).get("data_source_id")
-            schema = self.fixture.schemas.get(source, {}).get("properties", {})
-            properties = body.get("properties", {})
-            if not schema or any(name not in schema for name in properties):
-                record["status"] = 400
-                return httpx.Response(400, json={"message": "Invalid synthetic page properties"})
+    def _create_page(self, body: dict[str, Any]) -> httpx.Response:
+        source = body.get("parent", {}).get("data_source_id")
+        schema = self.fixture.schemas.get(source, {}).get("properties", {})
+        properties = body.get("properties", {})
+        if not schema or any(name not in schema for name in properties):
+            return httpx.Response(400, json={"message": "Invalid synthetic page properties"})
 
-            normalized = copy.deepcopy(properties)
-            for name, value in normalized.items():
-                value["type"] = schema[name]["type"]
-                for item in value.get("title", []) + value.get("rich_text", []):
-                    item.setdefault("plain_text", item.get("text", {}).get("content", ""))
+        normalized = copy.deepcopy(properties)
+        for name, value in normalized.items():
+            value["type"] = schema[name]["type"]
+            for item in value.get("title", []) + value.get("rich_text", []):
+                item.setdefault("plain_text", item.get("text", {}).get("content", ""))
 
-            page = {"id": f"synthetic-{len(self.writes) + 1}", "url": "https://fixture.invalid/page", "properties": normalized}
-            self.writes.append(copy.deepcopy(body))
-            self.pages.setdefault(source, []).append(page)
-            record["status"] = 200
+        page = {"id": f"synthetic-{len(self.writes) + 1}", "url": "https://fixture.invalid/page", "properties": normalized}
+        self.writes.append(copy.deepcopy(body))
+        self.pages.setdefault(source, []).append(page)
 
-            return httpx.Response(200, json=page)
-
-        record["status"] = 400
-        message = f"unsupported fixture request: {request.method} {path}"
-
-        raise ValueError(message)
+        return httpx.Response(200, json=page)
 
 
 class RecordingTransport(httpx.AsyncBaseTransport):
@@ -312,6 +321,78 @@ class RecordingTransport(httpx.AsyncBaseTransport):
         await self.inner.aclose()
 
 
+def require_loopback(base_url: str) -> None:
+    endpoint = httpx.URL(base_url)
+    if (
+        endpoint.scheme != "http"
+        or endpoint.host not in {"127.0.0.1", "::1"}
+        or endpoint.username
+        or endpoint.password
+        or endpoint.query
+    ):
+        raise ValueError("evaluation requires an explicit HTTP loopback endpoint without credentials or query parameters")
+
+
+def build_harness(
+    llm: LLMClient, notion_http: httpx.AsyncClient, store: RunStore, settings: HarnessSettings, calendar: datetime
+) -> RunRunner:
+    """Connect the real harness and Notion plugin to the fixture."""
+    notion_settings = NotionSettings.model_validate(
+        {"enabled": True, "default": {"tasks": {"data_source_id": "tasks"}, "finance": {"data_source_id": "finance"}}}
+    )
+    plugin = NotionPlugin(notion_settings, NotionClient("", client=notion_http, retry_delay=0))
+    registry = ToolRegistry()
+    plugin.register(registry)
+    preferences = files("babu.harness").joinpath("default_preferences.md").read_text(encoding="utf-8")
+
+    return RunRunner(
+        llm,
+        registry,
+        ToolExecutor(registry, Policy()),
+        store,
+        settings,
+        preferences,
+        calendar_clock=lambda: calendar.astimezone(ZoneInfo(settings.timezone)),
+    )
+
+
+async def run_step(harness: RunRunner, case: Case, index: int, state: RunState | None) -> RunState:
+    """Start a run, or control the run of the earlier step."""
+    step = case.steps[index]
+    if step.action == "start" or (step.action == "answer" and state is not None and state.status == RunStatus.COMPLETED):
+        return await harness.start(
+            RunRequest(
+                principal_id=PRINCIPAL,
+                session_id=case.id,
+                source="evaluation",
+                event_id=f"{case.id}:{index}",
+                content=step.content or "",
+            )
+        )
+
+    if state is None:
+        raise ValueError("run control requires an earlier start")
+
+    if step.action == "cancel":
+        return await harness.cancel(state.id, PRINCIPAL)
+
+    if step.action == "answer" and state.status != RunStatus.AWAITING_INPUT:
+        raise ValueError("answer requires a completed clarification or an awaiting-input run")
+
+    # An answer has no approval: the step validates that.
+    return await harness.resume(state.id, PRINCIPAL, approved=step.approved, content=step.content)
+
+
+def check_checkpoints(expected: list[list[dict[str, Any]]] | None, actual: list[list[dict[str, Any]]]) -> tuple[bool, bool]:
+    """Compare the writes after each step. Return whether all match and whether one is unexpected."""
+    if expected is None:
+        return True, False
+
+    results = [write_check(wanted, writes) for wanted, writes in zip(expected, actual, strict=False)]
+
+    return len(actual) == len(expected) and all(matched for matched, _ in results), any(extra for _, extra in results)
+
+
 async def evaluate_case(
     case: Case,
     *,
@@ -325,16 +406,7 @@ async def evaluate_case(
     seed: int | None = None,
     model_transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    endpoint = httpx.URL(base_url)
-    if (
-        endpoint.scheme != "http"
-        or endpoint.host not in {"127.0.0.1", "::1"}
-        or endpoint.username
-        or endpoint.password
-        or endpoint.query
-    ):
-        raise ValueError("evaluation requires an explicit HTTP loopback endpoint without credentials or query parameters")
-
+    require_loopback(base_url)
     fake = FakeNotion(case.notion)
     recorder = RecordingTransport(seed, model_transport)
     states: list[dict[str, Any]] = []
@@ -353,54 +425,15 @@ async def evaluate_case(
                 httpx.AsyncClient(transport=recorder, timeout=timeout, trust_env=False) as model_http,
             ):
                 llm = LLMClient(base_url, model, temperature, max_tokens, timeout, client=model_http)
-                notion_settings = NotionSettings.model_validate(
-                    {"enabled": True, "default": {"tasks": {"data_source_id": "tasks"}, "finance": {"data_source_id": "finance"}}}
-                )
-                plugin = NotionPlugin(notion_settings, NotionClient("", client=notion_http, retry_delay=0))
-                registry = ToolRegistry()
-                plugin.register(registry)
                 store = RunStore(database)
-                preferences = files("babu.harness").joinpath("default_preferences.md").read_text(encoding="utf-8")
-                harness = RunRunner(
-                    llm,
-                    registry,
-                    ToolExecutor(registry, Policy()),
-                    store,
-                    settings.model_copy(update={"state_dir": Path(scratch)}),
-                    preferences,
-                    calendar_clock=lambda: calendar.astimezone(ZoneInfo(settings.timezone)),
-                )
+                scoped = settings.model_copy(update={"state_dir": Path(scratch)})
+                harness = build_harness(llm, notion_http, store, scoped, calendar)
                 state: RunState | None = None
-                for index, step in enumerate(case.steps):
-                    if step.action == "start" or (
-                        step.action == "answer" and state is not None and state.status == RunStatus.COMPLETED
-                    ):
-                        state = await harness.start(
-                            RunRequest(
-                                principal_id="evaluation:synthetic",
-                                session_id=case.id,
-                                source="evaluation",
-                                event_id=f"{case.id}:{index}",
-                                content=step.content or "",
-                            )
-                        )
-                    elif state is None:
-                        raise ValueError("run control requires an earlier start")
-                    elif step.action == "answer":
-                        if state.status != RunStatus.AWAITING_INPUT:
-                            raise ValueError("answer requires a completed clarification or an awaiting-input run")
-
-                        state = await harness.resume(state.id, "evaluation:synthetic", content=step.content)
-                    elif step.action == "resume":
-                        state = await harness.resume(
-                            state.id, "evaluation:synthetic", approved=step.approved, content=step.content
-                        )
-                    else:
-                        state = await harness.cancel(state.id, "evaluation:synthetic")
-
+                for index in range(len(case.steps)):
+                    state = await run_step(harness, case, index, state)
                     states.append(state.model_dump(mode="json"))
                     writes_by_step.append(copy.deepcopy(fake.writes))
-                    receipts[state.id] = await store.receipts(state.id, "evaluation:synthetic")
+                    receipts[state.id] = await store.receipts(state.id, PRINCIPAL)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
         finally:
@@ -408,14 +441,7 @@ async def evaluate_case(
 
     elapsed = time.monotonic() - started
     write_matches, unexpected_write = write_check(case.expect.writes, fake.writes)
-    checkpoint_matches = True
-    if case.expect.writes_after_steps is not None:
-        checkpoint_matches = len(writes_by_step) == len(case.expect.writes_after_steps)
-        for expected_writes, actual_writes in zip(case.expect.writes_after_steps, writes_by_step, strict=False):
-            matched, unexpected = write_check(expected_writes, actual_writes)
-            checkpoint_matches = checkpoint_matches and matched
-            unexpected_write = unexpected_write or unexpected
-
+    checkpoint_matches, unexpected_checkpoint = check_checkpoints(case.expect.writes_after_steps, writes_by_step)
     content = states[-1]["content"] if states else ""
     used_tools = {receipt["tool"] for batch in receipts.values() for receipt in batch}
     checks = {
@@ -444,7 +470,7 @@ async def evaluate_case(
         "client_calls": recorder.calls,
         "checks": checks,
         "automatic_checks_passed": error is None and all(checks.values()),
-        "critical_failures": ["unexpected_or_duplicate_successful_write"] if unexpected_write else [],
+        "critical_failures": ["unexpected_or_duplicate_successful_write"] if unexpected_write or unexpected_checkpoint else [],
         "rubric_review_required": True,
         "review_rubric": case.expect.review_rubric,
         "driver_error": error,

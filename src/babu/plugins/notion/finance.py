@@ -2,20 +2,23 @@ from typing import TYPE_CHECKING, Any
 
 from babu.plugins.notion.schemas.expense import AddExpenseArgs, AddTransactionArgs
 from babu.plugins.notion.schemas.query import QueryExpensesArgs
+from babu.plugins.notion.schemas.task import RelationRef
 from babu.schemas.common import ToolResult
 
 from .client import NotionClient, NotionError
 from .mapping import (
     date_property,
     extract_page_properties,
+    filter_body,
     merge,
     number_property,
     relation_property,
     report_not_saved,
+    rich_text_property,
     select_property,
     title_property,
 )
-from .relations import RelationResolver
+from .relations import RelationResolver, name_relations, relation_target
 
 if TYPE_CHECKING:
     from .schema import NotionSchemaCache
@@ -48,52 +51,42 @@ class FinanceService:
 
         return fallback
 
+    async def _reference(
+        self, property_name: str, reference: RelationRef, configured: str | None, default_title: str
+    ) -> dict[str, object]:
+        """Write a reference as a relation, or as an option when the property has no related data source."""
+        target = await relation_target(self.schema_cache, self.data_source_id, property_name, configured)
+        if not target:
+            return select_property(property_name, reference.name or reference.id or "")
+
+        if not self.resolver:
+            return {}
+
+        title = await self.schema_cache.get_title_property_name(target) if self.schema_cache else default_title
+        related = await self.resolver.resolve(target, title, reference)
+
+        return relation_property(property_name, [related.id])
+
     async def add(self, args: AddExpenseArgs, external_id: str | None = None) -> ToolResult:
         try:
             p = await self._get_properties()
-            title_prop = p.get("title", "Item Name")
-            amount_prop = p.get("amount", "Amount")
-            date_prop = p.get("date", "Date")
-
             properties = merge(
-                title_property(title_prop, args.title),
-                number_property(amount_prop, args.amount),
-                date_property(date_prop, args.date),
+                title_property(p.get("title", "Item Name"), args.title),
+                number_property(p.get("amount", "Amount"), args.amount),
+                date_property(p.get("date", "Date"), args.date),
             )
             if p.get("type"):
                 properties.update(select_property(p["type"], getattr(args, "type", "Expense")))
 
             if args.category and p.get("category"):
-                cat_target_id = self.category_data_source_id
-                if not cat_target_id and self.schema_cache:
-                    cat_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, p["category"])
-
-                if cat_target_id and self.resolver:
-                    cat_title = (
-                        await self.schema_cache.get_title_property_name(cat_target_id) if self.schema_cache else "Category Name"
-                    )
-                    category = await self.resolver.resolve(cat_target_id, cat_title, args.category)
-                    properties.update(relation_property(p["category"], [category.id]))
-                elif not cat_target_id:
-                    properties.update(select_property(p["category"], args.category.name or args.category.id or ""))
+                properties.update(
+                    await self._reference(p["category"], args.category, self.category_data_source_id, "Category Name")
+                )
 
             if args.account and p.get("account"):
-                acc_target_id = self.account_data_source_id
-                if not acc_target_id and self.schema_cache:
-                    acc_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, p["account"])
-
-                if acc_target_id and self.resolver:
-                    acc_title = (
-                        await self.schema_cache.get_title_property_name(acc_target_id) if self.schema_cache else "Account Name"
-                    )
-                    account = await self.resolver.resolve(acc_target_id, acc_title, args.account)
-                    properties.update(relation_property(p["account"], [account.id]))
-                elif not acc_target_id:
-                    properties.update(select_property(p["account"], args.account.name or args.account.id or ""))
+                properties.update(await self._reference(p["account"], args.account, self.account_data_source_id, "Account Name"))
 
             if external_id and p.get("external_id"):
-                from .mapping import rich_text_property
-
                 properties.update(rich_text_property(p["external_id"], external_id))
 
             page = await self.client.create_page(self.data_source_id, properties)
@@ -117,50 +110,33 @@ class FinanceService:
     async def query(self, args: QueryExpensesArgs) -> ToolResult:
         try:
             p = await self._get_properties()
-            date_prop = p.get("date", "Date")
-            filters = []
-            if args.start_date:
-                filters.append({"property": date_prop, "date": {"on_or_after": args.start_date.isoformat()}})
-
-            if args.end_date:
-                filters.append({"property": date_prop, "date": {"on_or_before": args.end_date.isoformat()}})
-
-            if args.type and p.get("type"):
-                filters.append({"property": p["type"], "select": {"equals": args.type}})
-
-            body: dict[str, Any] = {"page_size": args.limit}
-            if len(filters) > 1:
-                body["filter"] = {"and": filters}
-            elif filters:
-                body["filter"] = filters[0]
-
+            body = {"page_size": args.limit, **filter_body(_transaction_filters(args, p))}
             pages = await self.client.query_data_source(self.data_source_id, body)
-
-            cat_prop_name = p.get("category")
-            acc_prop_name = p.get("account")
-            cat_target_id = self.category_data_source_id
-            if not cat_target_id and self.schema_cache and cat_prop_name:
-                cat_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, cat_prop_name)
-
-            acc_target_id = self.account_data_source_id
-            if not acc_target_id and self.schema_cache and acc_prop_name:
-                acc_target_id = await self.schema_cache.get_relation_target_data_source_id(self.data_source_id, acc_prop_name)
-
+            category, account = p.get("category"), p.get("account")
+            categories = await relation_target(self.schema_cache, self.data_source_id, category, self.category_data_source_id)
+            accounts = await relation_target(self.schema_cache, self.data_source_id, account, self.account_data_source_id)
             expenses = []
             for page in pages:
                 item = extract_page_properties(page)
-                if cat_target_id and self.schema_cache and cat_prop_name in item:
-                    cat_val = item[cat_prop_name]
-                    if isinstance(cat_val, list):
-                        item[cat_prop_name] = await self.schema_cache.resolve_relation_names(cat_target_id, cat_val)
-
-                if acc_target_id and self.schema_cache and acc_prop_name in item:
-                    acc_val = item[acc_prop_name]
-                    if isinstance(acc_val, list):
-                        item[acc_prop_name] = await self.schema_cache.resolve_relation_names(acc_target_id, acc_val)
-
+                await name_relations(self.schema_cache, item, category, categories)
+                await name_relations(self.schema_cache, item, account, accounts)
                 expenses.append(item)
 
             return ToolResult.ok({"expenses": expenses, "count": len(expenses)})
         except NotionError as exc:
             return exc.result()
+
+
+def _transaction_filters(args: QueryExpensesArgs, p: dict[str, str]) -> list[dict[str, Any]]:
+    date_prop = p.get("date", "Date")
+    filters: list[dict[str, Any]] = []
+    if args.start_date:
+        filters.append({"property": date_prop, "date": {"on_or_after": args.start_date.isoformat()}})
+
+    if args.end_date:
+        filters.append({"property": date_prop, "date": {"on_or_before": args.end_date.isoformat()}})
+
+    if args.type and p.get("type"):
+        filters.append({"property": p["type"], "select": {"equals": args.type}})
+
+    return filters

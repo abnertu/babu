@@ -1,7 +1,8 @@
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import takewhile
 from typing import Any
 
 
@@ -57,68 +58,92 @@ def merge(*properties: dict[str, object]) -> dict[str, object]:
     return result
 
 
-def extract_property_value(prop: dict[str, Any]) -> Any:
-    prop_type = prop.get("type")
-    if prop_type in {"title", "rich_text"}:
-        items = prop.get(prop_type, [])
-        return "".join(item.get("plain_text", "") for item in items).strip()
+def filter_body(filters: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the part of a query body that requires every filter."""
+    if not filters:
+        return {}
 
-    if prop_type == "number":
-        return prop.get("number")
+    return {"filter": {"and": filters} if len(filters) > 1 else filters[0]}
 
-    if prop_type == "select":
-        sel = prop.get("select")
-        return sel.get("name") if sel else None
 
-    if prop_type == "status":
-        st = prop.get("status")
-        return st.get("name") if st else None
+def _plain_value(prop: dict[str, Any]) -> Any:
+    return prop.get(prop["type"])
 
-    if prop_type == "date":
-        d = prop.get("date")
-        if not d:
-            return None
 
-        start = d.get("start")
-        end = d.get("end")
-        if end:
-            return f"{start} to {end}"
+def _text_value(prop: dict[str, Any]) -> str:
+    return "".join(item.get("plain_text", "") for item in prop.get(prop["type"], [])).strip()
 
-        return start
 
-    if prop_type == "multi_select":
-        return [item.get("name") for item in prop.get("multi_select", []) if item.get("name")]
+def _option_value(prop: dict[str, Any]) -> Any:
+    option = prop.get(prop["type"])
+    return option.get("name") if option else None
 
-    if prop_type == "relation":
-        return [item.get("id") for item in prop.get("relation", []) if item.get("id")]
 
-    if prop_type == "formula":
-        formula = prop.get("formula", {})
-        f_type = formula.get("type")
-
-        return formula.get(f_type) if f_type else None
-
-    if prop_type == "checkbox":
-        return prop.get("checkbox")
-
-    if prop_type == "people":
-        return [p.get("name") or p.get("id") for p in prop.get("people", [])]
-
-    if prop_type in {"url", "email", "phone_number"}:
-        return prop.get(prop_type)
-
-    if prop_type == "rollup":
-        rollup = prop.get("rollup", {})
-        r_type = rollup.get("type")
-        if r_type in {"number", "date"}:
-            return rollup.get(r_type)
-
-        if r_type == "array":
-            return [extract_property_value(item) for item in rollup.get("array", [])]
-
+def _date_value(prop: dict[str, Any]) -> Any:
+    value = prop.get("date")
+    if not value:
         return None
 
+    start, end = value.get("start"), value.get("end")
+
+    return f"{start} to {end}" if end else start
+
+
+def _multi_select_value(prop: dict[str, Any]) -> list[Any]:
+    return [item.get("name") for item in prop.get("multi_select", []) if item.get("name")]
+
+
+def _relation_value(prop: dict[str, Any]) -> list[Any]:
+    return [item.get("id") for item in prop.get("relation", []) if item.get("id")]
+
+
+def _people_value(prop: dict[str, Any]) -> list[Any]:
+    return [person.get("name") or person.get("id") for person in prop.get("people", [])]
+
+
+def _formula_value(prop: dict[str, Any]) -> Any:
+    formula = prop.get("formula", {})
+    kind = formula.get("type")
+
+    return formula.get(kind) if kind else None
+
+
+def _rollup_value(prop: dict[str, Any]) -> Any:
+    rollup = prop.get("rollup", {})
+    kind = rollup.get("type")
+    if kind in {"number", "date"}:
+        return rollup.get(kind)
+
+    if kind == "array":
+        return [extract_property_value(item) for item in rollup.get("array", [])]
+
     return None
+
+
+_PROPERTY_VALUES: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "title": _text_value,
+    "rich_text": _text_value,
+    "number": _plain_value,
+    "select": _option_value,
+    "status": _option_value,
+    "date": _date_value,
+    "multi_select": _multi_select_value,
+    "relation": _relation_value,
+    "formula": _formula_value,
+    "checkbox": _plain_value,
+    "people": _people_value,
+    "url": _plain_value,
+    "email": _plain_value,
+    "phone_number": _plain_value,
+    "rollup": _rollup_value,
+}
+
+
+def extract_property_value(prop: dict[str, Any]) -> Any:
+    """Return the value of a property, or None for an empty value or an unsupported type."""
+    read = _PROPERTY_VALUES.get(prop.get("type", ""))
+
+    return read(prop) if read else None
 
 
 def extract_page_properties(page: dict[str, Any]) -> dict[str, Any]:
@@ -138,82 +163,40 @@ def extract_page_properties(page: dict[str, Any]) -> dict[str, Any]:
 def paragraph_blocks(content: str) -> list[dict[str, object]]:
     """Convert the supported Markdown subset into native Notion blocks."""
     blocks: list[dict[str, object]] = []
-    lines = content.splitlines()
-    index = 0
-    while index < len(lines):
-        line = lines[index].strip()
-        index += 1
-        if not line:
-            continue
-
+    lines = iter(content.splitlines())
+    for raw in lines:
+        line = raw.strip()
         if line.startswith("```"):
-            language = line[3:].strip() or "plain text"
-            code_lines: list[str] = []
-            while index < len(lines) and not lines[index].strip().startswith("```"):
-                code_lines.append(lines[index])
-                index += 1
-
-            if index < len(lines):
-                index += 1
-
-            blocks.append(
-                {
-                    "object": "block",
-                    "type": "code",
-                    "code": {"rich_text": _rich_text("\n".join(code_lines)), "language": language},
-                }
-            )
-
-            continue
-
-        heading = re.match(r"^(#{1,3})\s+(.+)$", line)
-        if heading:
-            level = len(heading.group(1))
-            block_type = f"heading_{level}"
-            blocks.append({"object": "block", "type": block_type, block_type: {"rich_text": _rich_text(heading.group(2))}})
-
-            continue
-
-        checkbox = re.match(r"^-\s+\[([ xX])\]\s+(.+)$", line)
-        if checkbox:
-            blocks.append(
-                {
-                    "object": "block",
-                    "type": "to_do",
-                    "to_do": {"rich_text": _rich_text(checkbox.group(2)), "checked": checkbox.group(1).lower() == "x"},
-                }
-            )
-            continue
-
-        bullet = re.match(r"^[-*+]\s+(.+)$", line)
-        if bullet:
-            blocks.append(
-                {
-                    "object": "block",
-                    "type": "bulleted_list_item",
-                    "bulleted_list_item": {"rich_text": _rich_text(bullet.group(1))},
-                }
-            )
-            continue
-
-        numbered = re.match(r"^\d+[.)]\s+(.+)$", line)
-        if numbered:
-            blocks.append(
-                {
-                    "object": "block",
-                    "type": "numbered_list_item",
-                    "numbered_list_item": {"rich_text": _rich_text(numbered.group(1))},
-                }
-            )
-            continue
-
-        if line.startswith("> "):
-            blocks.append({"object": "block", "type": "quote", "quote": {"rich_text": _rich_text(line[2:])}})
-            continue
-
-        blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": _rich_text(line)}})
+            # takewhile also consumes the closing fence.
+            code = takewhile(lambda item: not item.strip().startswith("```"), lines)
+            blocks.append(_block("code", "\n".join(code), language=line[3:].strip() or "plain text"))
+        elif line:
+            blocks.append(_line_block(line))
 
     return blocks
+
+
+def _block(kind: str, content: str, **fields: object) -> dict[str, object]:
+    return {"object": "block", "type": kind, kind: {"rich_text": _rich_text(content), **fields}}
+
+
+def _line_block(line: str) -> dict[str, object]:
+    if heading := re.match(r"^(#{1,3})\s+(.+)$", line):
+        return _block(f"heading_{len(heading.group(1))}", heading.group(2))
+
+    if checkbox := re.match(r"^-\s+\[([ xX])\]\s+(.+)$", line):
+        return _block("to_do", checkbox.group(2), checked=checkbox.group(1).lower() == "x")
+
+    if bullet := re.match(r"^[-*+]\s+(.+)$", line):
+        return _block("bulleted_list_item", bullet.group(1))
+
+    if numbered := re.match(r"^\d+[.)]\s+(.+)$", line):
+        return _block("numbered_list_item", numbered.group(1))
+
+    if line.startswith("> "):
+        return _block("quote", line[2:])
+
+    return _block("paragraph", line)
 
 
 _INLINE_MARKDOWN = re.compile(r"(\[([^]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\*([^*]+)\*|_([^_]+)_)")

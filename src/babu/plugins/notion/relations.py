@@ -52,3 +52,25 @@ class RelationResolver:
             raise RelationResolutionError("RELATION_AMBIGUOUS", f"Relation 不唯一：{names}")
 
         return ResolvedRelation(*matches[0])
+
+
+async def relation_target(
+    schema_cache: "NotionSchemaCache | None", data_source_id: str, property_name: str | None, configured: str | None
+) -> str | None:
+    """Return the configured data source of a relation, or the one that the schema names."""
+    if configured or not schema_cache or not property_name:
+        return configured
+
+    return await schema_cache.get_relation_target_data_source_id(data_source_id, property_name)
+
+
+async def name_relations(
+    schema_cache: "NotionSchemaCache | None", item: dict[str, Any], property_name: str | None, target: str | None
+) -> None:
+    """Replace the page IDs of a relation in a query result with the page titles."""
+    if not schema_cache or not target or property_name not in item:
+        return
+
+    page_ids = item[property_name]
+    if isinstance(page_ids, list):
+        item[property_name] = await schema_cache.resolve_relation_names(target, page_ids)

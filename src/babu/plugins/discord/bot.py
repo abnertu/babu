@@ -6,7 +6,7 @@ from typing import Any
 import discord
 from discord.ext import commands
 
-from babu.harness.models import RunEvent, RunRequest, RunState
+from babu.harness.models import EventSink, RunEvent, RunRequest, RunState
 from babu.harness.runner import RunRunner
 from babu.harness.store import SessionBusyError
 
@@ -45,8 +45,6 @@ class DiscordPlugin(commands.Bot):
         if not self.authorizer.allows(message) or not message.content.strip():
             return
 
-        principal = f"discord:{message.author.id}"
-        session_id = f"{message.guild.id}:{message.channel.id}"
         thinking: asyncio.Task[Any] | None = None
 
         async def show_event(event: RunEvent) -> None:
@@ -56,30 +54,7 @@ class DiscordPlugin(commands.Bot):
                 thinking = asyncio.create_task(message.channel.send(self._loading))
 
         try:
-            try:
-                async with message.channel.typing():
-                    text = message.content.strip()
-                    if text.startswith("!babu "):
-                        state = await self._command(text[6:], principal, show_event)
-                    else:
-                        state = await self.harness.start(
-                            RunRequest(
-                                principal_id=principal,
-                                session_id=session_id,
-                                source="discord",
-                                event_id=str(message.id),
-                                content=text,
-                            ),
-                            show_event,
-                        )
-
-                text = render_run(state)
-            except (ValueError, RuntimeError, SessionBusyError) as exc:
-                text = str(exc)
-            except Exception:
-                logger.warning("discord_request_failed")
-                text = "Request failed. Check the run trace."
-
+            text = await self._answer(message, show_event)
             chunks = [text[index : index + 1900] for index in range(0, len(text), 1900)]
             if thinking is not None:
                 # _replace_thinking owns the message from here; finally must not abandon it.
@@ -92,6 +67,31 @@ class DiscordPlugin(commands.Bot):
         finally:
             if thinking is not None:
                 self._abandon(thinking)
+
+    async def _answer(self, message: Any, sink: EventSink) -> str:
+        """Run the message and return the reply, or the text of the error."""
+        principal = f"discord:{message.author.id}"
+        text = message.content.strip()
+        try:
+            async with message.channel.typing():
+                if text.startswith("!babu "):
+                    state = await self._command(text[6:], principal, sink)
+                else:
+                    request = RunRequest(
+                        principal_id=principal,
+                        session_id=f"{message.guild.id}:{message.channel.id}",
+                        source="discord",
+                        event_id=str(message.id),
+                        content=text,
+                    )
+                    state = await self.harness.start(request, sink)
+
+            return render_run(state)
+        except (ValueError, RuntimeError, SessionBusyError) as exc:
+            return str(exc)
+        except Exception:
+            logger.warning("discord_request_failed")
+            return "Request failed. Check the run trace."
 
     async def _replace_thinking(self, thinking: asyncio.Task[Any], content: str) -> bool:
         if not await self._settle(thinking):

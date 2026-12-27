@@ -10,7 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from babu import __version__
 from babu.bootstrap import open_harness, open_store
 from babu.config import ApplicationConfig, config_directory, default_config_path
-from babu.harness.store import SessionBusyError
+from babu.harness.runner import RunRunner
+from babu.harness.store import RunStore, SessionBusyError
 from babu.plugins.cli import principal_id, progress, request
 from babu.plugins.loader import PluginConfiguration
 
@@ -62,49 +63,54 @@ def parser() -> argparse.ArgumentParser:
     return result
 
 
+async def _show(args: argparse.Namespace, store: RunStore) -> None:
+    state = await store.get(args.run_id, principal_id())
+    if args.events:
+        for event in await store.events(state.id, principal_id()):
+            print(event.model_dump_json())
+    elif args.receipts:
+        print(json.dumps(await store.receipts(state.id, principal_id()), indent=2, ensure_ascii=False))
+    else:
+        print(state.model_dump_json(indent=2))
+
+
+async def _use_store(args: argparse.Namespace, store: RunStore) -> None:
+    """Run a command that needs neither the model nor the plugin credentials."""
+    if args.command == "runs":
+        for state in await store.list_runs(principal_id()):
+            print(f"{state.id} {state.status} {state.request.session_id}")
+    elif args.command == "show":
+        await _show(args, store)
+    else:
+        state = await store.cancel(args.run_id, principal_id())
+        if state.status == "cancelled":
+            await store.event(state.id, "RunCancelled")
+
+        print(f"[{state.id}] {state.status}\n{state.content}")
+
+
+async def _serve_discord(config: ApplicationConfig, env_file: Path | None, harness: RunRunner) -> None:
+    from babu.plugins.discord.bot import DiscordPlugin
+    from babu.plugins.discord.config import DiscordSecrets
+
+    settings = PluginConfiguration(config).discord
+    if settings is None or not settings.enabled:
+        raise ValueError("Enable the Discord plugin for 'run', or use 'babu chat <message>'")
+
+    async with DiscordPlugin(settings, harness) as plugin:
+        await plugin.start(DiscordSecrets.load(env_file).token.get_secret_value())
+
+
 async def execute(args: argparse.Namespace, config: ApplicationConfig, env_file: Path | None) -> None:
     if args.command in {"runs", "show", "cancel"}:
         async with open_store(config) as store:
-            if args.command == "runs":
-                for state in await store.list_runs(principal_id()):
-                    print(f"{state.id} {state.status} {state.request.session_id}")
-
-                return
-
-            if args.command == "show":
-                state = await store.get(args.run_id, principal_id())
-                if args.events:
-                    for event in await store.events(state.id, principal_id()):
-                        print(event.model_dump_json())
-
-                    return
-
-                if args.receipts:
-                    print(json.dumps(await store.receipts(state.id, principal_id()), indent=2, ensure_ascii=False))
-                    return
-
-                print(state.model_dump_json(indent=2))
-            else:
-                state = await store.cancel(args.run_id, principal_id())
-                if state.status == "cancelled":
-                    await store.event(state.id, "RunCancelled")
-
-                print(f"[{state.id}] {state.status}\n{state.content}")
+            await _use_store(args, store)
 
         return
 
     async with open_harness(config, env_file) as harness:
         if args.command == "run":
-            from babu.plugins.discord.bot import DiscordPlugin
-            from babu.plugins.discord.config import DiscordSecrets
-
-            settings = PluginConfiguration(config).discord
-            if settings is None or not settings.enabled:
-                raise ValueError("Enable the Discord plugin for 'run', or use 'babu chat <message>'")
-
-            async with DiscordPlugin(settings, harness) as plugin:
-                await plugin.start(DiscordSecrets.load(env_file).token.get_secret_value())
-
+            await _serve_discord(config, env_file, harness)
             return
 
         if args.command == "chat":
