@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from babu.config import HarnessSettings
-from babu.evaluation import Case, Fault, evaluate_case
+from babu.evaluation import Case, FakeNotion, Fault, NotionFixture, evaluate_case
 
 
 def case(**changes):
@@ -429,3 +429,112 @@ async def test_schema_consumer_can_select_finance_enum_and_nested_relation(inten
         "replies": [state["content"] for state in result["states"]],
     }
     assert result["successful_writes"][0]["properties"]["Type"]["select"]["name"].lower() == intent
+
+
+def fixture_page(name, amount=None):
+    return {
+        "properties": {
+            "Name": {"type": "title", "title": [{"plain_text": name}] if name else []},
+            "Amount": {"type": "number", "number": amount},
+        }
+    }
+
+
+async def ask_fixture(method, path, body=None, **fixture):
+    fake = FakeNotion(NotionFixture(schemas=case().notion.schemas, **fixture))
+    reply = await fake.handle(httpx.Request(method, f"https://fixture.invalid/v1{path}", json=body))
+    assert fake.requests[-1]["status"] == reply.status_code
+
+    return reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("condition", "names"),
+    [
+        ({}, ["b", "", "ab"]),
+        ({"property": "Name", "title": {"contains": "B"}}, ["b", "ab"]),
+        ({"property": "Name", "title": {"does_not_equal": "b"}}, ["", "ab"]),
+        ({"property": "Name", "title": {"is_empty": True}}, [""]),
+        ({"property": "Amount", "number": {"is_empty": False}}, ["b", "ab"]),
+        ({"property": "Name", "title": {"on_or_after": "b"}}, ["b"]),
+        ({"property": "Name", "title": {"on_or_before": "ab"}}, ["", "ab"]),
+        ({"property": "Name", "title": {"contains": "b", "equals": "ab"}}, ["ab"]),
+        (
+            {"or": [{"property": "Name", "title": {"equals": "b"}}, {"property": "Amount", "number": {"equals": 2}}]},
+            ["b", "ab"],
+        ),
+        (
+            {"and": [{"property": "Name", "title": {"contains": "b"}}, {"property": "Amount", "number": {"equals": 2}}]},
+            ["ab"],
+        ),
+    ],
+)
+async def test_query_fixture_applies_each_filter_operator(condition, names):
+    pages = {"tasks": [fixture_page("b", 1), fixture_page(""), fixture_page("ab", 2)]}
+    reply = await ask_fixture("POST", "/data_sources/tasks/query", {"filter": condition}, pages=pages)
+    found = ["".join(part["plain_text"] for part in page["properties"]["Name"]["title"]) for page in reply.json()["results"]]
+    assert found == names
+
+
+@pytest.mark.asyncio
+async def test_query_fixture_sorts_and_limits_its_pages():
+    pages = {"tasks": [fixture_page("b", 2), fixture_page("a", 0), fixture_page("b", 1)]}
+    sorts = [{"property": "Name", "direction": "descending"}, {"property": "Amount", "direction": "ascending"}]
+    reply = await ask_fixture("POST", "/data_sources/tasks/query", {"sorts": sorts, "page_size": 2}, pages=pages)
+    assert [page["properties"]["Amount"]["number"] for page in reply.json()["results"]] == [1, 2]
+    assert reply.json()["has_more"] is True
+
+
+@pytest.mark.asyncio
+async def test_fixture_rejects_requests_that_notion_would_reject():
+    assert (await ask_fixture("GET", "/data_sources/tasks")).status_code == 200
+    assert (await ask_fixture("GET", "/data_sources/other")).status_code == 404
+    assert (await ask_fixture("POST", "/data_sources/other/query", {})).status_code == 404
+    page = {"parent": {"data_source_id": "tasks"}, "properties": {"Missing": {"title": []}}}
+    assert (await ask_fixture("POST", "/pages", page)).status_code == 400
+    with pytest.raises(ValueError, match="unsupported fixture request: POST /search"):
+        await ask_fixture("POST", "/search", {})
+
+    unknown = {"filter": {"property": "Name", "title": {"starts_with": "a"}}}
+    with pytest.raises(ValueError, match="unsupported fixture filter: starts_with"):
+        await ask_fixture("POST", "/data_sources/tasks/query", unknown, pages={"tasks": [fixture_page("a")]})
+
+
+@pytest.mark.asyncio
+async def test_fault_hits_only_its_declared_occurrences():
+    fault = Fault(method="GET", path="/data_sources/tasks", status=503, after=1, occurrences=1)
+    fake = FakeNotion(NotionFixture(schemas=case().notion.schemas, faults=[fault]))
+    paths = ["/data_sources/tasks", "/data_sources/finance", "/data_sources/tasks", "/data_sources/tasks"]
+    replies = [await fake.handle(httpx.Request("GET", f"https://fixture.invalid/v1{path}")) for path in paths]
+    assert [reply.status_code for reply in replies] == [200, 200, 503, 200]
+    assert [record["status"] for record in fake.requests] == [200, 200, 503, 200]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("control", "status"),
+    [
+        ({"action": "cancel"}, "cancelled"),
+        ({"action": "resume", "content": "明天提醒我繳水費。"}, "completed"),
+        ({"action": "answer", "content": "明天提醒我繳水費。"}, "completed"),
+    ],
+)
+async def test_steps_control_the_run_of_the_earlier_step(control, status):
+    expect = {"statuses": ["awaiting_input", status], "review_rubric": "Check the run."}
+    item = case(steps=[{"content": "提醒我。"}, control], expect=expect)
+    result = await evaluate(item, [response(calls=[tool(arguments={})]), response("好的。")])
+    assert result["driver_error"] is None
+    assert result["automatic_checks_passed"], result["checks"]
+    assert len(result["receipts"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_answer_to_a_failed_run_stops_the_case():
+    item = case(
+        steps=[{"content": "提醒我。"}, {"action": "answer", "content": "明天"}],
+        expect={"statuses": ["exhausted", "completed"], "review_rubric": "Check the run."},
+    )
+    result = await evaluate(item, [response("截斷", finish="length")])
+    assert result["driver_error"] == "ValueError: answer requires a completed clarification or an awaiting-input run"
+    assert not result["automatic_checks_passed"]

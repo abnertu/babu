@@ -216,3 +216,92 @@ async def test_get_property_options_and_summary():
     assert extracted["金額"] == 120
     assert extracted["收支"] == "Expense"
     assert extracted["類別"] == ["c1"]
+
+
+def test_page_properties_are_read_by_their_type():
+    from babu.plugins.notion.mapping import extract_page_properties
+
+    values = {
+        "note": ({"type": "rich_text", "rich_text": [{"plain_text": " a"}, {"plain_text": "b "}]}, "ab"),
+        "status": ({"type": "status", "status": {"name": "Doing"}}, "Doing"),
+        "day": ({"type": "date", "date": {"start": "2026-10-26", "end": None}}, "2026-10-26"),
+        "range": ({"type": "date", "date": {"start": "2026-10-26", "end": "2026-10-28"}}, "2026-10-26 to 2026-10-28"),
+        "labels": ({"type": "multi_select", "multi_select": [{"name": "a"}, {"name": ""}, {"name": "b"}]}, ["a", "b"]),
+        "formula": ({"type": "formula", "formula": {"type": "number", "number": 3}}, 3),
+        "checkbox": ({"type": "checkbox", "checkbox": False}, False),
+        "people": ({"type": "people", "people": [{"name": "Ann", "id": "u1"}, {"id": "u2"}]}, ["Ann", "u2"]),
+        "url": ({"type": "url", "url": "https://fixture.invalid"}, "https://fixture.invalid"),
+        "email": ({"type": "email", "email": "a@fixture.invalid"}, "a@fixture.invalid"),
+        "phone": ({"type": "phone_number", "phone_number": "1"}, "1"),
+        "sum": ({"type": "rollup", "rollup": {"type": "number", "number": 7}}, 7),
+        "names": (
+            {"type": "rollup", "rollup": {"type": "array", "array": [{"type": "title", "title": [{"plain_text": "x"}]}]}},
+            ["x"],
+        ),
+    }
+    empty = {
+        "no select": {"type": "select", "select": None},
+        "no status": {"type": "status", "status": None},
+        "no date": {"type": "date", "date": None},
+        "no formula": {"type": "formula", "formula": {}},
+        "other rollup": {"type": "rollup", "rollup": {"type": "unsupported"}},
+        "other": {"type": "button", "button": {}},
+    }
+    page = {"id": "p", "url": "u", "properties": {name: prop for name, (prop, _) in values.items()} | empty}
+    assert extract_page_properties(page) == {"id": "p", "url": "u"} | {name: value for name, (_, value) in values.items()}
+
+
+@pytest.mark.asyncio
+async def test_resolve_finance_properties_prefers_exact_names_and_relations():
+    def properties(**types):
+        return {"properties": {name.replace("_", " "): {"type": kind} for name, kind in types.items()}}
+
+    cache = NotionSchemaCache(
+        FakeClient(
+            {
+                "exact": properties(
+                    Total_amount="number",
+                    Amount="number",
+                    Category="select",
+                    Main_category="relation",
+                    Account="select",
+                ),
+                "single": properties(Sum_of_it="number", When="date"),
+                "ambiguous": properties(First="number", Second="number", When="date", Then="date"),
+            }
+        )
+    )
+    # A relation wins over a select property, even when only the select name is exact.
+    assert await cache.resolve_finance_properties("exact") == {
+        "amount": "Amount",
+        "category": "Main category",
+        "account": "Account",
+    }
+    assert await cache.resolve_finance_properties("single") == {"amount": "Sum of it", "date": "When"}
+    assert await cache.resolve_finance_properties("ambiguous") == {}
+
+
+@pytest.mark.asyncio
+async def test_resolve_task_properties_detects_recurrence_and_a_single_date():
+    recurring = {
+        "Smart List": "select",
+        "Recur Interval": "number",
+        "Recur Unit": "select",
+        "Days": "multi_select",
+        "When": "date",
+    }
+    schemas = {
+        "recurring": {"properties": {name: {"type": kind} for name, kind in recurring.items()}},
+        "two-dates": {"properties": {"When": {"type": "date"}, "Then": {"type": "date"}}},
+    }
+    cache = NotionSchemaCache(FakeClient(schemas))
+    assert await cache.resolve_task_properties("recurring", {"due": "Override", "note": "Note"}) == {
+        "smart_list": "Smart List",
+        "recur_interval": "Recur Interval",
+        "recur_unit": "Recur Unit",
+        "recur_days": "Days",
+        "due": "Override",
+        "note": "Note",
+    }
+    assert (await cache.resolve_task_properties("recurring"))["due"] == "When"
+    assert await cache.resolve_task_properties("two-dates") == {}

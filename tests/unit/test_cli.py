@@ -1,10 +1,21 @@
+import asyncio
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from uuid import uuid4
+
+import pytest
+
+from babu.bootstrap import open_store
+from babu.config import ApplicationConfig
+from babu.harness.models import RunState, RunStatus
+from babu.main import main
+from babu.plugins.cli import request
 
 
 def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
@@ -74,3 +85,102 @@ def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch, capsys):
+    """Run a command in this process, with its own state and a model server that refuses the connection."""
+    for variable in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(variable, raising=False)
+        monkeypatch.delenv(variable.lower(), raising=False)
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(os, "umask", lambda mask: mask)
+    config = tmp_path / "config.toml"
+    config.write_text('[llm]\nbase_url = "http://127.0.0.1:9/v1"\nmodel = "fixture"\n')
+
+    def run(command, *args):
+        monkeypatch.setattr(sys, "argv", ["babu", command, "--config", str(config), *args])
+        main()
+
+        return capsys.readouterr().out
+
+    run.config = config
+
+    return run
+
+
+def saved_run(config, status, **fields):
+    """Create a run with one receipt and return its ID."""
+
+    async def create():
+        state = RunState(id=uuid4().hex, request=request("hello", "fixture-session"), status=status, **fields)
+        async with open_store(ApplicationConfig.from_toml(config)) as store:
+            await store.create(state)
+            await store.begin_execution(f"{state.id}:0", state.id, "task", {"title": "fixture"}, True)
+
+        return state.id
+
+    return asyncio.run(create())
+
+
+def test_cli_lists_inspects_and_cancels_saved_runs(cli):
+    finished = saved_run(cli.config, RunStatus.COMPLETED, content="Done")
+    waiting = saved_run(cli.config, RunStatus.AWAITING_INPUT)
+    assert cli("runs").splitlines() == [f"{waiting} awaiting_input fixture-session", f"{finished} completed fixture-session"]
+    receipt = json.loads(cli("show", finished, "--receipts"))
+    assert [(item["tool"], item["arguments"]) for item in receipt] == [("task", {"title": "fixture"})]
+
+    # Only the cancellation of an open run leaves an event.
+    assert cli("cancel", finished) == f"[{finished}] completed\nDone\n"
+    assert cli("show", finished, "--events") == ""
+    assert cli("cancel", waiting).startswith(f"[{waiting}] cancelled\n")
+    assert json.loads(cli("show", waiting, "--events"))["kind"] == "RunCancelled"
+
+
+def test_cli_resume_passes_the_answer_and_the_approval(cli):
+    waiting = saved_run(cli.config, RunStatus.AWAITING_INPUT)
+    assert cli("resume", waiting, "--input", "Use cash").startswith(f"[{waiting}] failed\n")
+    messages = json.loads(cli("show", waiting))["messages"]
+    assert [message["content"] for message in messages] == ["Use cash"]
+
+    pending = saved_run(cli.config, RunStatus.AWAITING_APPROVAL, approval_expires_at=time.time() + 60)
+    with pytest.raises(SystemExit):
+        cli("resume", pending)
+
+    cli("resume", pending, "--approve")
+    assert json.loads(cli("show", pending))["approved_operations"] == [f"{pending}:0"]
+
+
+def test_cli_run_starts_only_an_enabled_discord_plugin(cli, monkeypatch, tmp_path, capsys):
+    started = []
+
+    class Transport:
+        def __init__(self, settings, harness):
+            self.channel = settings.channel_id
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *error):
+            return None
+
+        async def start(self, token):
+            started.append((self.channel, token))
+
+    monkeypatch.setattr("babu.plugins.discord.bot.DiscordPlugin", Transport)
+    monkeypatch.delenv("DISCORD_TOKEN", raising=False)
+    with pytest.raises(SystemExit):
+        cli("run")
+
+    assert "Enable the Discord plugin" in capsys.readouterr().err
+    assert started == []
+
+    environment = tmp_path / "synthetic.env"
+    environment.write_text("DISCORD_TOKEN=synthetic\n")
+    cli.config.write_text(
+        cli.config.read_text() + "[plugins.discord]\nenabled = true\nguild_id = 3\nchannel_id = 2\nowner_user_ids = [1]\n"
+    )
+    assert cli("run", "--env-file", str(environment)) == ""
+    assert started == [(2, "synthetic")]

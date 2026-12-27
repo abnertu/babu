@@ -334,3 +334,42 @@ async def test_approval_uses_authenticated_principal():
     assert harness.resume.call_args.args == ("run", "discord:1")
     assert harness.resume.call_args.kwargs["approved"] is True
     await plugin.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "reply"),
+    [(ValueError("Run not found"), "Run not found"), (OSError("private detail"), "Request failed. Check the run trace.")],
+)
+async def test_failed_request_explains_only_the_known_errors(error, reply):
+    harness = AsyncMock()
+    harness.start.side_effect = error
+    msg = message()
+    msg.channel.send = AsyncMock()
+    plugin = discord_plugin(harness)
+    await deliver(plugin, msg)
+    msg.channel.send.assert_awaited_once_with(reply)
+    await plugin.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("thinks", [True, False])
+async def test_long_reply_is_split_and_starts_in_the_thinking_message(thinks):
+    async def start(request, sink):
+        if thinks:
+            await sink(RunEvent(sequence=1, run_id="run", kind="ModelStarted"))
+
+        return RunState(id="run", request=request, status=RunStatus.COMPLETED, content="a" * 1900 + "b" * 1900 + "c")
+
+    harness = AsyncMock()
+    harness.start.side_effect = start
+    status = SimpleNamespace(edit=AsyncMock())
+    msg = message()
+    msg.channel.send = AsyncMock(return_value=status)
+    plugin = await ready_plugin(harness)
+    await deliver(plugin, msg)
+    edited = [call.kwargs["content"] for call in status.edit.await_args_list]
+    sent = [call.args[0] for call in msg.channel.send.await_args_list]
+    chunks = ["a" * 1900, "b" * 1900, "c"]
+    assert (edited, sent) == ((chunks[:1], [str(LOADING), *chunks[1:]]) if thinks else ([], chunks))
+    await plugin.close()

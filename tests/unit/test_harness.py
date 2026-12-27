@@ -488,3 +488,149 @@ async def test_history_shows_the_writes_of_earlier_runs(database, risk):
     assert earlier[2]["tool_call_id"] == earlier[1]["tool_calls"][0]["id"]
     assert "fixture-1" in earlier[2]["content"]
     assert earlier[3]["content"] == "done"
+
+
+def batch(*calls):
+    return AssistantResponse(
+        tool_calls=[
+            ToolCall(id=f"call-{index}", name=name, arguments={"title": title}) for index, (name, title) in enumerate(calls)
+        ]
+    )
+
+
+async def kinds(harness, state):
+    return [event.kind for event in await harness.store.events(state.id, state.request.principal_id)]
+
+
+@pytest.mark.asyncio
+async def test_cancellation_stops_the_rest_of_a_tool_batch(database):
+    executed = []
+
+    async def handler(args, context):
+        executed.append(args.title)
+        return ToolResult.ok()
+
+    llm = ScriptedLLM([batch(("task", "first"), ("task", "second"))])
+    harness = runner(database, llm, handler)
+
+    async def cancel(event):
+        if event.kind == "ToolFinished":
+            await harness.cancel(event.run_id, "local:1")
+
+    result = await harness.start(request(), cancel)
+    assert result.status == RunStatus.CANCELLED
+    assert executed == ["first"]
+
+
+@pytest.mark.asyncio
+async def test_cancellation_before_a_model_call_prevents_it(database):
+    class CancelAfterSave(RunStore):
+        async def save(self, state):
+            await super().save(state)
+            await self.cancel(state.id, state.request.principal_id)
+
+    async def handler(args, context):
+        return ToolResult.ok()
+
+    llm = ScriptedLLM([])
+    result = await runner(database, llm, handler, store=CancelAfterSave(database)).start(request())
+    assert result.status == RunStatus.CANCELLED
+    assert llm.histories == []
+
+
+@pytest.mark.asyncio
+async def test_tool_budget_stops_the_rest_of_a_batch(database):
+    executed = []
+
+    async def handler(args, context):
+        executed.append(args.title)
+        return ToolResult.ok()
+
+    llm = ScriptedLLM([batch(("task", "first"), ("task", "second"))])
+    result = await runner(database, llm, handler, max_tool_calls=1).start(request())
+    assert result.status == RunStatus.EXHAUSTED
+    assert result.content == "Tool call budget exhausted. Completed actions are preserved."
+    assert executed == ["first"]
+
+
+@pytest.mark.asyncio
+async def test_time_of_earlier_attempts_counts_toward_the_run_budget(database):
+    async def handler(args, context):
+        return ToolResult.fail("AMBIGUOUS", "Which account?", requires_input=True)
+
+    llm = ScriptedLLM([call()])
+    harness = runner(database, llm, handler, run_timeout_seconds=60)
+    state = await harness.start(request())
+    assert 0 < state.elapsed_seconds < 60
+    state.elapsed_seconds = 60
+    await harness.store.save(state)
+    result = await harness.resume(state.id, "local:1", content="Use cash")
+    assert result.status == RunStatus.EXHAUSTED
+    assert result.content == "Run time budget exhausted."
+    assert len(llm.histories) == 1
+
+
+@pytest.mark.asyncio
+async def test_unknown_tool_is_reported_to_the_model(database):
+    async def handler(args, context):
+        raise AssertionError("No tool should execute")
+
+    llm = ScriptedLLM([batch(("missing", "x")), AssistantResponse(content="No such tool")])
+    harness = runner(database, llm, handler)
+    result = await harness.start(request())
+    assert result.status == RunStatus.PARTIAL
+    assert json.loads(llm.histories[-1][-1]["content"])["error_code"] == "UNKNOWN_TOOL"
+    assert [receipt["writes"] for receipt in await harness.store.receipts(result.id, "local:1")] == [False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("risk", [ToolRisk.READ, ToolRisk.WRITE_SAFE])
+async def test_tool_timeout_is_unknown_only_for_a_write(database, risk):
+    async def handler(args, context):
+        await asyncio.sleep(10)
+        return ToolResult.ok()
+
+    llm = ScriptedLLM([call(), AssistantResponse(content="Too slow")])
+    harness = runner(database, llm, handler, risk, tool_timeout_seconds=0.01)
+    result = await harness.start(request())
+    if risk == ToolRisk.READ:
+        assert result.status == RunStatus.PARTIAL
+        assert json.loads(llm.histories[-1][-1]["content"])["error_code"] == "TOOL_TIMEOUT"
+
+        return
+
+    assert result.status == RunStatus.OUTCOME_UNKNOWN
+    assert result.content == f"Operation {result.id}:0 needs external outcome verification."
+    assert await kinds(harness, result) == ["RunStarted", "ModelStarted", "ToolStarted", "OutcomeUnknown"]
+    assert len(llm.histories) == 1
+
+
+@pytest.mark.asyncio
+async def test_started_execution_of_a_write_tool_is_not_repeated(database):
+    async def handler(args, context):
+        raise AssertionError("No tool should execute")
+
+    # The execution was recorded as a read, but the registered tool writes.
+    harness = runner(database, ScriptedLLM([]), handler)
+    state = RunState(id="fixture-run", request=request(), toolset_id=harness.registry.fingerprint())
+    state.pending_calls = call().tool_calls
+    await harness.store.create(state)
+    await harness.store.begin_execution("fixture-run:0", state.id, "task", {"title": "fixture"}, False)
+    result = await harness.start(request())
+    assert result.status == RunStatus.OUTCOME_UNKNOWN
+    assert await kinds(harness, result) == ["OutcomeUnknown"]
+
+
+@pytest.mark.asyncio
+async def test_failure_after_a_write_starts_is_unknown(database):
+    class BrokenReceipts(RunStore):
+        async def finish_execution(self, operation_id, result):
+            raise OSError("disk full")
+
+    async def handler(args, context):
+        return ToolResult.ok()
+
+    harness = runner(database, ScriptedLLM([call()]), handler, store=BrokenReceipts(database))
+    result = await harness.start(request())
+    assert result.status == RunStatus.OUTCOME_UNKNOWN
+    assert result.content == "An interrupted write requires external verification."

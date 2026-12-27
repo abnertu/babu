@@ -177,3 +177,113 @@ async def test_task_list_excludes_done_tasks_by_default():
     assert notion.body["filter"] == {"property": "Status", "status": {"does_not_equal": "Done"}}
     await service.list(ListTasksArgs(state="done"))
     assert notion.body["filter"] == {"property": "Status", "status": {"equals": "Done"}}
+
+
+@pytest.mark.asyncio
+async def test_task_body_keeps_its_markdown_blocks():
+    notion = FakeNotion()
+    body = "# One\n### Three\n\n- [ ] open\n- [X] closed\n> quoted\n```python\n- code\n\nend\n```\n```\nunclosed"
+    await TaskService(notion, "source-id").create(CreateTaskArgs(title="整理", body=body))
+
+    def block(kind, content, **extra):
+        return {"object": "block", "type": kind, kind: {"rich_text": [{"type": "text", "text": {"content": content}}], **extra}}
+
+    assert notion.children == [
+        block("heading_1", "One"),
+        block("heading_3", "Three"),
+        block("to_do", "open", checked=False),
+        block("to_do", "closed", checked=True),
+        block("quote", "quoted"),
+        block("code", "- code\n\nend", language="python"),
+        block("code", "unclosed", language="plain text"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_task_fills_each_configured_property():
+    arguments = {
+        "due_at": "2026-10-26",
+        "due_end_at": "2026-10-27",
+        "status": "Doing",
+        "priority": "high",
+        "parent_task": "上層",
+        "assignee_user_ids": ["user"],
+        "smart_list": "Someday",
+        "recur_interval": 1,
+        "recur_unit": "Day(s)",
+        "recur_days": ["Monday"],
+        "description": "摘要",
+    }
+    names = {name: name for name in ("due", "assignee", "external_id", "note", *arguments) if name != "description"}
+    expected = {
+        "Name": {"title": [{"text": {"content": "整理"}}]},
+        "due": {"date": {"start": "2026-10-26", "end": "2026-10-27"}},
+        "status": {"status": {"name": "Doing"}},
+        "priority": {"status": {"name": "High"}},
+        "note": {"rich_text": [{"text": {"content": "摘要"}}]},
+        "external_id": {"rich_text": [{"text": {"content": "run:0"}}]},
+        "parent_task": {"relation": [{"id": "related-id"}]},
+        "assignee": {"people": [{"object": "user", "id": "user"}]},
+        "smart_list": {"select": {"name": "Someday"}},
+        "recur_interval": {"number": 1.0},
+        "recur_unit": {"select": {"name": "Day(s)"}},
+        "recur_days": {"multi_select": [{"name": "Monday"}]},
+    }
+    notion = FakeNotion()
+    task = CreateTaskArgs(title="整理", **arguments)
+    result = await TaskService(notion, "source-id", names, FakeResolver()).create(task, external_id="run:0")
+    assert notion.properties == expected
+    assert result.data == {"task_id": "page-id", "title": "整理", "due_at": "2026-10-26", "body_written": False}
+
+    # Only the title and the due date have a fallback name. The result names the other arguments.
+    result = await TaskService(notion, "source-id", {}, FakeResolver()).create(task, external_id="run:0")
+    assert notion.properties == {"Name": expected["Name"], "Due": expected["due"]}
+    assert result.data["not_saved"] == [name for name in CreateTaskArgs.model_fields if name in arguments and "due" not in name]
+
+
+@pytest.mark.asyncio
+async def test_task_list_names_the_related_projects():
+    from babu.plugins.notion.schema import NotionSchemaCache
+    from babu.plugins.notion.schemas.query import ListTasksArgs
+
+    class ProjectNotion(FakeNotion):
+        async def retrieve_data_source(self, data_source_id):
+            if data_source_id == "projects":
+                return {"properties": {"Name": {"type": "title"}}}
+
+            return {"properties": {"Project": {"type": "relation", "relation": {"data_source_id": "projects"}}}}
+
+        async def query_data_source(self, data_source_id, body):
+            if data_source_id == "projects":
+                return [{"id": "p1", "properties": {"Name": {"title": [{"plain_text": "Babu"}]}}}]
+
+            self.body = body
+            relation = {"type": "relation", "relation": [{"id": "p1"}, {"id": "gone"}]}
+
+            return [{"id": "a", "properties": {"Project": relation}}, {"id": "b"}]
+
+    notion = ProjectNotion()
+    result = await TaskService(notion, "tasks", schema_cache=NotionSchemaCache(notion)).list(ListTasksArgs(limit=3))
+    assert notion.body == {"page_size": 3}
+    tasks = [{"id": "a", "url": "", "Project": ["Babu", "gone"]}, {"id": "b", "url": ""}]
+    assert result.data == {"tasks": tasks, "count": 2}
+
+
+@pytest.mark.asyncio
+async def test_task_failures_are_results():
+    from datetime import date
+
+    from babu.plugins.notion.client import NotionError
+    from babu.plugins.notion.schemas.query import ListTasksArgs
+
+    class FailingNotion:
+        async def request(self, *args):
+            raise NotionError("NOTION_500", "rejected", outcome_unknown=True)
+
+        create_page = query_data_source = request
+
+    service = TaskService(FailingNotion(), "tasks")
+    created = await service.create(CreateTaskArgs(title="整理"))
+    assert (created.error_code, created.outcome_unknown) == ("NOTION_500", True)
+    assert (await service.list(ListTasksArgs())).error_code == "NOTION_500"
+    assert (await service.list(ListTasksArgs(due_to=date(2026, 10, 26)))).error_code == "UNSUPPORTED_FILTER"
