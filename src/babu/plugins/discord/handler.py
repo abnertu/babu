@@ -3,6 +3,11 @@ from typing import Any
 from babu.harness.models import UNFINISHED_STATUSES, RunState, RunStatus
 
 
+def is_cancel(text: str) -> bool:
+    """Return whether a message is the command that cancels a run."""
+    return text.split()[:2] == ["!babu", "cancel"]
+
+
 class MessageAuthorizer:
     def __init__(self, guild_id: int, channel_id: int, owner_user_ids: list[int]) -> None:
         self.guild_id, self.channel_id, self.owner_user_ids = guild_id, channel_id, set(owner_user_ids)

@@ -2,10 +2,11 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from itertools import chain
+from typing import Any
 from uuid import uuid4
 from weakref import WeakValueDictionary
 from zoneinfo import ZoneInfo
@@ -14,6 +15,7 @@ from babu.config import HarnessSettings
 from babu.harness.conversion import ScriptConverter
 from babu.harness.models import (
     TERMINAL_STATUSES,
+    UNFINISHED_STATUSES,
     EventSink,
     ExecutionContext,
     RunRequest,
@@ -21,7 +23,7 @@ from babu.harness.models import (
     RunStatus,
 )
 from babu.harness.prompt import MISSING_REPLY, system_prompt
-from babu.harness.store import RunCancelled, RunStore
+from babu.harness.store import RunCancelled, RunStore, SessionBusyError
 from babu.llm.client import LLMLimitReached
 from babu.llm.models import Message, ToolCall, ToolDefinition
 from babu.llm.protocol import ChatClient
@@ -31,6 +33,10 @@ from babu.tools.executor import ToolExecutor
 from babu.tools.registry import ToolNotFound, ToolRegistry
 
 logger = logging.getLogger(__name__)
+
+
+class RunSettledError(Exception):
+    """An owner controlled the run before the automatic resume took it."""
 
 
 def _context_chars(messages: list[Message], definitions: list[ToolDefinition]) -> int:
@@ -57,9 +63,47 @@ class RunRunner:
         self.settings, self.preferences = settings, preferences
         self._converter = ScriptConverter(settings.output_conversion) if settings.output_conversion else None
         self._locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+        self._working: set[asyncio.Task[Any]] = set()
+        self._stopped = False
+        # The monotonic time of each `cancel`. An approval that expired also ends as `cancelled`, but is not here.
+        self.cancels: dict[str, float] = {}
 
     def _lock(self, principal: str, session: str) -> asyncio.Lock:
         return self._locks.setdefault((principal, session), asyncio.Lock())
+
+    @asynccontextmanager
+    async def _work(self) -> AsyncIterator[None]:
+        """Let `stop` end the current task and wait for it."""
+        task = asyncio.current_task()
+        assert task is not None
+        if self._stopped:
+            raise asyncio.CancelledError
+
+        self._working.add(task)
+        try:
+            yield
+        finally:
+            self._working.discard(task)
+
+    @asynccontextmanager
+    async def _session(self, principal: str, session: str) -> AsyncIterator[None]:
+        """Hold the session for one run."""
+        async with self._lock(principal, session):
+            owner = await self.store.acquire(principal, session, self.settings.run_timeout_seconds + 60)
+            try:
+                yield
+            finally:
+                await self.store.release(owner)
+
+    async def stop(self) -> None:
+        """Take no new run and interrupt each run in work. It has no lease then, and stays `running`, or `queued` if it waited."""
+        self._stopped = True
+        working = self._working.copy()
+        for task in working:
+            task.cancel()
+
+        if working:
+            await asyncio.wait(working)
 
     async def _emit(self, state: RunState, kind: str, sink: EventSink | None, **data: object) -> None:
         event = await self.store.event(state.id, kind, data)
@@ -74,48 +118,63 @@ class RunRunner:
         if len(request.content) > self.settings.max_input_chars:
             raise ValueError("Input exceeds configured size limit")
 
-        async with self._lock(request.principal_id, request.session_id):
-            owner = await self.store.acquire(request.principal_id, request.session_id, self.settings.run_timeout_seconds + 60)
+        async with self._work():
+            # A stop can end the wait for an earlier run. The saved request is then answered after the next start.
+            created = await self.store.create(RunState(id=uuid4().hex, request=request))
+            state = await self.store.by_event(request.source, request.event_id, request.principal_id)
+            assert state is not None
+            if state.request.session_id != request.session_id or state.request.content != request.content:
+                raise ValueError("Source event was reused with different input")
+
             try:
-                state = await self.store.by_event(request.source, request.event_id, request.principal_id)
-                if state is not None:
-                    if state.request.session_id != request.session_id or state.request.content != request.content:
-                        raise ValueError("Source event was reused with different input")
+                async with self._session(request.principal_id, request.session_id):
+                    return await self._begin(state.id, request.principal_id, sink)
+            except SessionBusyError:
+                if created:
+                    await self.store.discard(state.id)
 
-                    if state.status != RunStatus.RUNNING and state.status != RunStatus.QUEUED:
-                        return state
-                else:
-                    state = RunState(id=uuid4().hex, request=request, toolset_id=self.registry.fingerprint())
-                    now = datetime.now(ZoneInfo(self.settings.timezone))
-                    state.messages = [
-                        Message(role="system", content=system_prompt(now, self.settings.timezone, self.preferences))
-                    ]
-                    history = await self.store.history(
-                        request.principal_id,
-                        request.session_id,
-                        self.settings.session_ttl_seconds,
-                        self.settings.history_messages // 2,
-                    )
-                    turns = [await self._turn(previous) for previous in history]
-                    question = Message(role="user", content=request.content)
-                    # The run needs the other half for its own tool results.
-                    budget = self.settings.max_context_chars // 2
-                    budget -= _context_chars([*state.messages, question], self.registry.definitions())
-                    while turns and _context_chars(list(chain.from_iterable(turns)), []) > budget:
-                        turns.pop(0)
+                raise
 
-                    state.messages.extend(chain.from_iterable(turns))
-                    state.history_length = len(state.messages)
-                    state.messages.append(question)
-                    await self.store.create(state)
-                    await self._emit(state, "RunStarted", sink)
+    async def _begin(self, run_id: str, principal: str, sink: EventSink | None) -> RunState:
+        """Work on a run of `start`, or return the result that it has."""
+        state = await self.store.get(run_id, principal)
+        if state.status not in UNFINISHED_STATUSES:
+            return state
 
-                try:
-                    return await self._drive(state, sink)
-                except RunCancelled:
-                    return await self.store.get(state.id, request.principal_id)
-            finally:
-                await self.store.release(owner)
+        try:
+            await self._prepare(state, sink)
+
+            return await self._drive(state, sink)
+        except RunCancelled:
+            return await self.store.get(run_id, principal)
+
+    async def _prepare(self, state: RunState, sink: EventSink | None) -> None:
+        """Write the first messages of a run that did not begin. Its session is free, so the history is complete."""
+        if state.status != RunStatus.QUEUED or state.toolset_id:
+            return
+
+        request = state.request
+        state.toolset_id = self.registry.fingerprint()
+        now = datetime.now(ZoneInfo(self.settings.timezone))
+        state.messages = [Message(role="system", content=system_prompt(now, self.settings.timezone, self.preferences))]
+        history = await self.store.history(
+            request.principal_id,
+            request.session_id,
+            self.settings.session_ttl_seconds,
+            self.settings.history_messages // 2,
+        )
+        turns = [await self._turn(previous) for previous in history]
+        question = Message(role="user", content=request.content)
+        # The run needs the other half for its own tool results.
+        budget = self.settings.max_context_chars // 2
+        budget -= _context_chars([*state.messages, question], self.registry.definitions())
+        while turns and _context_chars(list(chain.from_iterable(turns)), []) > budget:
+            turns.pop(0)
+
+        state.messages.extend(chain.from_iterable(turns))
+        state.history_length = len(state.messages)
+        state.messages.append(question)
+        await self._emit(state, "RunStarted", sink)
 
     async def _turn(self, previous: RunState) -> list[Message]:
         """Replay an earlier run as its input, its completed writes and its reply.
@@ -155,12 +214,16 @@ class RunRunner:
         approved: bool | None = None,
         content: str | None = None,
         sink: EventSink | None = None,
+        automatic: bool = False,
     ) -> RunState:
+        """Continue a run. An automatic resume leaves a mark, so that a start of the service tries a run one time."""
         initial = await self.store.get(run_id, principal_id)
-        async with self._lock(principal_id, initial.request.session_id):
-            owner = await self.store.acquire(principal_id, initial.request.session_id, self.settings.run_timeout_seconds + 60)
+        async with self._work(), self._session(principal_id, initial.request.session_id):
             try:
                 state = await self.store.get(run_id, principal_id)
+                if automatic and state.status not in UNFINISHED_STATUSES:
+                    raise RunSettledError
+
                 if state.status in TERMINAL_STATUSES:
                     return state
 
@@ -178,6 +241,10 @@ class RunRunner:
                         return await self._expire(state, sink)
 
                 await self._accept(state, approved, content, sink)
+                if automatic:
+                    await self.store.mark_attempted(run_id)
+
+                await self._prepare(state, sink)
                 state.status = RunStatus.RUNNING
                 await self.store.save(state)
                 await self._emit(state, "RunResumed", sink)
@@ -185,8 +252,6 @@ class RunRunner:
                 return await self._drive(state, sink)
             except RunCancelled:
                 return await self.store.get(run_id, principal_id)
-            finally:
-                await self.store.release(owner)
 
     async def _accept(self, state: RunState, approved: bool | None, content: str | None, sink: EventSink | None) -> None:
         """Add the decision or the answer of the owner to a run that waits for it."""
@@ -203,7 +268,14 @@ class RunRunner:
             raise ValueError("Run is not waiting for this input")
 
     async def cancel(self, run_id: str, principal_id: str) -> RunState:
-        state = await self.store.cancel(run_id, principal_id)
+        # A run in work can see its new state before this call returns.
+        self.cancels[run_id] = time.monotonic()
+        try:
+            state = await self.store.cancel(run_id, principal_id)
+        except ValueError:
+            self.cancels.pop(run_id, None)
+            raise
+
         if state.status == RunStatus.CANCELLED:
             await self._emit(state, "RunCancelled", None)
 

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import sqlite3
 from pathlib import Path
 
@@ -101,6 +102,29 @@ async def _serve_discord(config: ApplicationConfig, env_file: Path | None, harne
         await plugin.start(DiscordSecrets.load(env_file).token.get_secret_value())
 
 
+async def _serve(config: ApplicationConfig, env_file: Path | None, harness: RunRunner) -> None:
+    """Serve until the transport ends or the process gets a SIGTERM."""
+    # Only one service answers in Discord, so each lease of a Discord user is of a dead process.
+    await harness.store.clear_leases("discord:")
+    loop = asyncio.get_running_loop()
+    service = asyncio.create_task(_serve_discord(config, env_file, harness))
+    terminated = asyncio.Event()
+    signalled = asyncio.create_task(terminated.wait())
+    loop.add_signal_handler(signal.SIGTERM, terminated.set)
+    try:
+        await asyncio.wait({service, signalled}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        # The runs end while the transport and the database are open.
+        await harness.stop()
+        signalled.cancel()
+        service.cancel()
+        await asyncio.wait({service})
+        loop.remove_signal_handler(signal.SIGTERM)
+
+    if not service.cancelled():
+        service.result()
+
+
 async def execute(args: argparse.Namespace, config: ApplicationConfig, env_file: Path | None) -> None:
     if args.command in {"runs", "show", "cancel"}:
         async with open_store(config) as store:
@@ -110,9 +134,7 @@ async def execute(args: argparse.Namespace, config: ApplicationConfig, env_file:
 
     async with open_harness(config, env_file) as harness:
         if args.command == "run":
-            # One service serves the database, so each lease is of a dead process.
-            await harness.store.clear_leases()
-            await _serve_discord(config, env_file, harness)
+            await _serve(config, env_file, harness)
 
             return
 

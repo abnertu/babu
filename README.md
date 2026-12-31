@@ -73,13 +73,13 @@ babu cancel RUN_ID
 
 | Status | Meaning | Next step |
 | --- | --- | --- |
-| `running` after an interruption | The process stopped before the run ended. | `resume RUN_ID` |
+| `queued` or `running` after an interruption | The process stopped before the run ended. | `resume RUN_ID` |
 | `awaiting_input` | A tool needs more detail. | `resume RUN_ID --input TEXT` |
 | `awaiting_approval` | A tool waits for your decision. | `resume RUN_ID --approve`, or `cancel RUN_ID` |
 | `outcome_unknown` | An external write was interrupted. | Inspect the external system, then start a new run. |
 
 An approval applies only to the saved operation and its original arguments.
-An approval request expires after 10 minutes by default, and a late approval cancels the run.
+An approval request expires after 10 minutes by default. An operation that did not start by then cancels its run.
 The bundled Notion tools run without approval. Only a tool that is registered as sensitive or destructive waits for approval.
 A completed write stays completed when its run is cancelled or reaches a limit.
 A repeated delivery of the same source event returns the saved run.
@@ -144,6 +144,15 @@ babu run
 An ordinary message from an allowed user in that channel starts a run.
 While the model runs, Babu shows a loading animation. The reply replaces it.
 Babu adds the emoji `babu_loading` to its Discord application at the first start.
+
+At a SIGTERM, Babu interrupts the runs in work and ends. The next start does this work one time:
+
+- It continues each interrupted run of an allowed user, if the run changed within the last run timeout.
+- It names each other interrupted run of an allowed user in the channel, so that you can resume it.
+- It sends each result that the channel did not get. The first line says that the message can be a repeat.
+
+A start tries to continue a run only one time, so a run that breaks the service cannot do it again.
+
 These commands control your own runs:
 
 | Command | Effect |

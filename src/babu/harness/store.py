@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import uuid4
 
-from babu.harness.models import TERMINAL_STATUSES, RunEvent, RunState, RunStatus
+from babu.harness.models import TERMINAL_STATUSES, UNFINISHED_STATUSES, RunEvent, RunState, RunStatus, UndeliveredRun
 from babu.schemas.common import ToolResult
 
 # Raise the number with each change of a table, or of a field name or a field type of RunState or ToolResult.
@@ -27,6 +27,8 @@ TABLES = (
         status TEXT NOT NULL,
         state_json TEXT NOT NULL,
         updated_at REAL NOT NULL,
+        attempted INTEGER NOT NULL DEFAULT 0,
+        delivered INTEGER NOT NULL DEFAULT 0,
         UNIQUE (source, event_id)
     ) STRICT""",
     "CREATE INDEX runs_by_session ON runs (principal_id, session_id, updated_at)",
@@ -184,11 +186,12 @@ class RunStore:
 
         return self._state(rows[0])
 
-    async def create(self, state: RunState) -> None:
+    async def create(self, state: RunState) -> bool:
+        """Save a new run. Return False and change nothing when its source event has a run."""
         request = state.request
-        await self.database.execute(
+        result = await self.database.execute(
             "INSERT INTO runs (id, principal_id, session_id, source, event_id, status, state_json, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source, event_id) DO NOTHING",
             state.id,
             request.principal_id,
             request.session_id,
@@ -199,12 +202,21 @@ class RunStore:
             time.time(),
         )
 
+        return result.changed == 1
+
+    async def discard(self, run_id: str) -> None:
+        """Forget a run that never began."""
+        await self.database.execute("DELETE FROM runs WHERE id = ? AND status = ?", run_id, RunStatus.QUEUED)
+
     async def save(self, state: RunState) -> None:
+        # A run that continues has a new result to deliver.
         result = await self.database.execute(
-            "UPDATE runs SET state_json = ?, status = ?, updated_at = ? WHERE id = ? AND status != ?",
+            "UPDATE runs SET state_json = ?, status = ?, updated_at = ?, delivered = delivered AND NOT ? "
+            "WHERE id = ? AND status != ?",
             state.model_dump_json(),
             state.status,
             time.time(),
+            state.status in UNFINISHED_STATUSES,
             state.id,
             RunStatus.CANCELLED,
         )
@@ -245,6 +257,25 @@ class RunStore:
         )
 
         return [self._state(row) for row in reversed(result.rows)]
+
+    async def undelivered(self, source: str, session_id: str, before: float) -> list[UndeliveredRun]:
+        """Return the undelivered runs of a session that did not change since a time, in the order of their requests."""
+        result = await self.database.execute(
+            "SELECT * FROM runs WHERE source = ? AND session_id = ? AND NOT delivered AND updated_at < ? ORDER BY rowid",
+            source,
+            session_id,
+            before,
+        )
+
+        return [UndeliveredRun(self._state(row), row["updated_at"], bool(row["attempted"])) for row in result.rows]
+
+    async def mark_delivered(self, state: RunState) -> None:
+        """Record that the owner got this state. A state that changed in the meantime stays undelivered."""
+        await self.database.execute("UPDATE runs SET delivered = 1 WHERE id = ? AND status = ?", state.id, state.status)
+
+    async def mark_attempted(self, run_id: str) -> None:
+        """Record that a start of the service continues this run."""
+        await self.database.execute("UPDATE runs SET attempted = 1 WHERE id = ?", run_id)
 
     async def event(self, run_id: str, kind: str, data: dict[str, object] | None = None) -> RunEvent:
         data, now = data or {}, time.time()
@@ -360,6 +391,8 @@ class RunStore:
     async def release(self, owner: str) -> None:
         await self.database.execute("DELETE FROM session_leases WHERE owner = ?", owner)
 
-    async def clear_leases(self) -> None:
-        """Forget the leases of dead processes. Only the service calls this, before it serves."""
-        await self.database.execute("DELETE FROM session_leases")
+    async def clear_leases(self, principal_prefix: str) -> None:
+        """Forget the leases of one kind of principal. Only its transport calls this, before it serves."""
+        await self.database.execute(
+            "DELETE FROM session_leases WHERE substr(principal_id, 1, length(?)) = ?", principal_prefix, principal_prefix
+        )

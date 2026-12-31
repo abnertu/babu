@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -169,27 +170,74 @@ def test_cli_refuses_a_database_of_another_schema(cli, tmp_path, capsys, command
 
     error = capsys.readouterr().err
     assert stopped.value.code != 0
-    assert all(part in error for part in (str(path), "99", "1"))
+    assert all(part in error for part in (str(path), "has schema 99", "needs schema 1"))
     assert path.read_bytes() == before
 
 
 def test_cli_run_takes_the_session_of_a_killed_process(cli, monkeypatch):
-    async def leave_lease():
+    message = request("hello", "default").model_copy(update={"principal_id": "discord:1"})
+
+    async def leave_leases():
         async with open_store(ApplicationConfig.from_toml(cli.config)) as store:
+            await store.acquire(message.principal_id, "default", 960)
             await store.acquire(request("hello", "default").principal_id, "default", 960)
 
-    asyncio.run(leave_lease())
+    asyncio.run(leave_leases())
     with pytest.raises(SystemExit):
         cli("chat", "hello")
 
     states = []
 
     async def serve(config, env_file, harness):
-        states.append(await harness.start(request("hello", "default")))
+        states.append(await harness.start(message))
 
     monkeypatch.setattr("babu.main._serve_discord", serve)
     cli("run")
-    assert [state.request.session_id for state in states] == ["default"]
+    assert [state.request.principal_id for state in states] == ["discord:1"]
+    # A `chat` in another process keeps its session, and its refused request leaves no run.
+    with pytest.raises(SystemExit):
+        cli("chat", "hello")
+
+    assert cli("runs") == ""
+
+
+@pytest.mark.parametrize("working", [True, False])
+def test_cli_run_ends_in_order_at_a_sigterm(cli, monkeypatch, tmp_path, working):
+    def unhandled(*args):
+        raise AssertionError("The service has no handler for SIGTERM")
+
+    async def serve(config, env_file, harness):
+        entered = asyncio.Event()
+
+        class WaitingLLM:
+            async def chat(self, messages, tools):
+                entered.set()
+                await asyncio.Event().wait()
+
+        harness.llm = WaitingLLM()
+        if working:
+            tasks = [asyncio.create_task(harness.start(request(text, "default"))) for text in ("first", "waits for the first")]
+            await entered.wait()
+
+        os.kill(os.getpid(), signal.SIGTERM)
+        try:
+            await asyncio.wait_for(asyncio.Event().wait(), 5)
+        finally:
+            # The service takes no new run and has none in work when its transport closes.
+            assert not working or all(task.done() for task in tasks)
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(harness.start(request("late", "default")), 5)
+
+    monkeypatch.setattr("babu.main._serve_discord", serve)
+    previous = signal.signal(signal.SIGTERM, unhandled)
+    try:
+        cli("run")
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+    with closing(sqlite3.connect(tmp_path / "state/babu/babu.db")) as connection:
+        assert connection.execute("SELECT status FROM runs ORDER BY rowid").fetchall() == [("running",), ("queued",)] * working
+        assert connection.execute("SELECT * FROM session_leases").fetchall() == []
 
 
 def test_cli_run_starts_only_an_enabled_discord_plugin(cli, monkeypatch, tmp_path, capsys):

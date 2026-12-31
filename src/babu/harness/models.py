@@ -63,6 +63,15 @@ class RunState(StrictModel):
     elapsed_seconds: float = 0
 
 
+@dataclass(frozen=True)
+class UndeliveredRun:
+    """A run whose present state the transport did not report to its owner."""
+
+    state: RunState
+    updated_at: float
+    attempted: bool
+
+
 class RunEvent(StrictModel):
     sequence: int
     run_id: str

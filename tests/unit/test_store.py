@@ -14,7 +14,7 @@ from babu.harness.models import RunRequest, RunState, RunStatus
 from babu.harness.store import SCHEMA_VERSION, Database, RunStore, SchemaError, SessionBusyError
 from babu.schemas.common import ToolResult
 
-SCHEMA_DIGEST = "9fd7430e585ddcff"
+SCHEMA_DIGEST = "cf799a05862842d1"
 
 
 def run(event="event-1", **fields):
@@ -114,7 +114,11 @@ async def test_open_keeps_the_lease_of_another_process_until_it_is_cleared(datab
         with pytest.raises(SessionBusyError):
             await store.acquire("local:1", "session", 60)
 
-        await store.clear_leases()
+        await store.clear_leases("discord:")
+        with pytest.raises(SessionBusyError):
+            await store.acquire("local:1", "session", 60)
+
+        await store.clear_leases("local:")
         await store.acquire("local:1", "session", 60)
     finally:
         await other.close()

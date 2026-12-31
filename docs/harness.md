@@ -15,13 +15,25 @@ It retains separate `reasoning_content` for subsequent tool turns. The context c
 
 After an interruption, completed receipts are reused without repeating the corresponding action. An interrupted read can be retried. An interrupted write without a completed receipt stops as `outcome_unknown`; SQLite cannot atomically commit a remote Notion write. The optional Notion `properties.external_id` mapping records the operation ID for manual investigation. Babu does not automatically reconcile uncertain Notion writes or promise exactly-once remote execution.
 
-Same-process requests for one session are serialized. Cross-process session leases reject competing execution. The lease of a crashed CLI command expires after the configured run timeout plus 60 seconds; resume after expiry. `babu run` clears all leases at its start, because one service serves the database. Each active execution has a deadline shorter than its lease. No background worker automatically resumes runs at startup: use `resume`, or redeliver the original source event.
+Same-process requests for one session are serialized. Cross-process session leases reject competing execution. The lease of a crashed CLI command expires after the configured run timeout plus 60 seconds; resume after expiry. `babu run` clears the leases of the Discord principals at its start, because only one service answers in Discord. A `chat` in work keeps its lease. Each active execution has a deadline shorter than its lease.
 
 ## Database
 
 One worker thread runs each SQLite statement, in the order of the calls. A statement ends when its caller is cancelled, so an old state never replaces a newer one, and no receipt is lost.
 
 `SCHEMA_VERSION` in `src/babu/harness/store.py` is the schema number of the file. Raise it with each change of a table, or of a field name or a field type of a stored model. The store converts nothing and refuses a file with another number.
+
+## Start and stop of the service
+
+A SIGTERM closes the harness for new runs and interrupts each run in work. The run stays `running`, its lease goes, and then the database closes. A request that waited for an earlier run of its session is saved as `queued`. The status of the process is 0.
+
+After the first ready event of a process, the Discord transport handles the runs of its own channel that an earlier process left:
+
+- It continues a `queued` or `running` run when its principal is a configured owner and the run changed within the last run timeout. The column `attempted` is set before the run continues, so no later start tries it again. The rules for receipts and uncertain writes are the same as for `resume`.
+- It names each other interrupted run of an owner in the channel. More than three get one message.
+- It sends the text of each run in another state that has no delivery mark. The first line says that it can be a repeat, because Discord cannot tell whether an earlier message arrived.
+
+The column `delivered` says that the channel got the present state. The transport sets it after the last part of the text is sent. A run that continues loses the mark.
 
 ## Session history
 
@@ -33,7 +45,7 @@ The oldest turns go first. The other half stays free for the tool results of the
 
 ## Waiting and stopping
 
-`awaiting_approval` saves the original tool call and approval deadline without invoking the handler. The original arguments are displayed for review. Approval is consumed for that operation only. Tool definitions, risks, application version, and plugin routing bindings are fingerprinted. Changes invalidate continuation instead of applying an old approval to a new destination. Rejection or expiry cancels the run. Existing Notion create tools retain their configured safe-write policy; sensitive or destructive registered tools require approval.
+`awaiting_approval` saves the original tool call and approval deadline without invoking the handler. The original arguments are displayed for review. Approval is consumed for that operation only. Tool definitions, risks, application version, and plugin routing bindings are fingerprinted. Changes invalidate continuation instead of applying an old approval to a new destination. Rejection or expiry cancels the run. The expiry holds until the operation starts, also for an approval that was given before a restart. Existing Notion create tools retain their configured safe-write policy; sensitive or destructive registered tools require approval.
 
 `awaiting_input` saves a tool's clarification result and closes the remaining tool-call batch without executing it. Resume with input to let the model produce corrected arguments. Waiting does not consume execution time; model/tool call counters and elapsed execution time survive resumes.
 
