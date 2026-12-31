@@ -1,10 +1,21 @@
 {
   description = "Babu durable agent harness";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # Only the check of the deployment uses it. On a machine, Forma supplies its own.
+    host-engine = {
+      url = "github:abnertu/host-engine";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      host-engine,
+    }:
     let
       inherit (nixpkgs) lib;
       system = "x86_64-linux";
@@ -133,7 +144,7 @@
           mapfile -t yaml <<<"$yaml"
 
           if [ "$mode" != check ]; then
-            python scripts/blank-lines.py --fix src tests scripts
+            python scripts/blank-lines.py --fix nix src tests scripts
             # The check mode reports the findings that need a person.
             ruff check --fix --exit-zero .
             ruff format .
@@ -146,7 +157,7 @@
 
           ruff format --no-cache --check .
           ruff check --no-cache .
-          python scripts/blank-lines.py src tests scripts
+          python scripts/blank-lines.py nix src tests scripts
           nixfmt --check "''${nix[@]}"
           statix check .
           deadnix --fail "''${nix[@]}"
@@ -169,7 +180,15 @@
         babu = python.pkgs.toPythonApplication babu;
       };
 
+      # The service of a machine that Forma manages.
+      formaModules.default = import ./nix/module.nix { inherit self; };
+
       checks.${system} = {
+        deployment = import ./nix/check.nix {
+          inherit lib pkgs self;
+          inherit (host-engine.packages.${system}) adapterPython;
+        };
+
         application =
           pkgs.runCommand "babu-check"
             {

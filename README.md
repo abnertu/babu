@@ -180,8 +180,9 @@ Notion routing does not authorize Discord users.
 
 ## Deployment
 
-The host owns deployment and mutable files.
-A user service can use the XDG paths above, and Home Manager can generate the configuration without secrets.
+On an Arch machine that Forma manages, the module of this flake runs the service. [Deployment](docs/deployment.md) tells you how.
+
+On another host, write the service yourself. A user service can use the XDG paths above, and Home Manager can generate the configuration without secrets.
 Load secrets at runtime. Keep the SQLite state in writable storage.
 Babu does not migrate the configuration or the state of an earlier version.
 The database has a schema number. Each command that needs another number stops and leaves the file unchanged.
@@ -194,6 +195,7 @@ Move that file away to start with an empty database.
 | --- | --- |
 | [config.example.toml](config.example.toml) | A small configuration to start from. |
 | [Reference](docs/reference/) | Each setting, command and tool, generated from the code. |
+| [Deployment](docs/deployment.md) | The service of a machine that Forma manages. |
 | [Harness execution](docs/harness.md) | Run recovery, approvals, stopping, and the plugin contracts. |
 
 ## License

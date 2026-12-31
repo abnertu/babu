@@ -1,0 +1,68 @@
+# Test the adapter, and render the manifest of a sample machine for it and for Babu.
+# The sample declares the Forma options that the module sets, so no Forma is evaluated.
+{
+  lib,
+  pkgs,
+  self,
+  adapterPython,
+}:
+let
+  system = pkgs.stdenv.hostPlatform.system;
+  any = lib.mkOption {
+    type = lib.types.attrsOf lib.types.anything;
+    default = { };
+  };
+  sample = lib.evalModules {
+    modules = [
+      self.formaModules.default
+      {
+        options = {
+          arch.extensions = any;
+          users.groups = any;
+          users.systemUsers = any;
+          nixpkgs.hostPlatform = lib.mkOption { type = lib.types.str; };
+        };
+        config.nixpkgs.hostPlatform = system;
+        config.services.babu = {
+          enable = true;
+          localModel = true;
+          settings = {
+            harness.output_conversion = "s2tw";
+            llm = {
+              base_url = "http://127.0.0.1:11434/v1";
+              model = "sample";
+            };
+            plugins.discord = {
+              enabled = true;
+              guild_id = 3;
+              channel_id = 2;
+              owner_user_ids = [ 1 ];
+            };
+          };
+        };
+      }
+    ];
+  };
+in
+pkgs.runCommand "babu-deployment-check"
+  {
+    nativeBuildInputs = [
+      adapterPython
+      pkgs.pyright
+      self.packages.${system}.babu
+    ];
+    manifest = builtins.toJSON sample.config.arch.extensions.babu.manifest;
+    passAsFile = [ "manifest" ];
+  }
+  ''
+    export HOME="$TMPDIR"
+    cp ${./adapter.py} adapter.py
+    cp ${./test_adapter.py} test_adapter.py
+    cp ${./render_sample.py} render_sample.py
+    echo '{ "typeCheckingMode": "strict" }' > pyrightconfig.json
+    pyright --pythonpath ${adapterPython}/bin/python .
+    python test_adapter.py
+    python render_sample.py "$manifestPath" config.toml
+    babu check-config --config config.toml
+    touch "$out"
+  ''

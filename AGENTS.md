@@ -110,5 +110,6 @@
 
 ## Deployment
 
-- Keep the systemd unit, service account, production configuration, and runtime directories in the host configuration.
-- Keep those resources outside this application repository.
+- `nix/module.nix` declares the service, and `nix/adapter.py` writes its unit and `config.toml`.
+- Keep the settings of a machine and its tokens outside this repository.
+- Read [deployment](docs/deployment.md) before changing the module or the adapter.
