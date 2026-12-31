@@ -1,15 +1,15 @@
-# The Babu service of an Arch machine that Forma manages. The module uses the options of Forma:
+# The Premura service of an Arch machine that Forma manages. The module uses the options of Forma:
 # `arch.extensions`, `users` and `nixpkgs.hostPlatform`.
 { self }:
 { config, lib, ... }:
 let
-  cfg = config.services.babu;
-  package = self.packages.${config.nixpkgs.hostPlatform}.babu;
+  cfg = config.services.premura;
+  package = self.packages.${config.nixpkgs.hostPlatform}.premura;
   modelUnit = lib.optionalString cfg.localModel " llama-swap.service";
 in
 {
-  options.services.babu = {
-    enable = lib.mkEnableOption "the Babu service";
+  options.services.premura = {
+    enable = lib.mkEnableOption "the Premura service";
     localModel = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -26,36 +26,36 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    users.groups.babu = { };
-    users.systemUsers.babu = {
-      group = "babu";
-      home = "/var/lib/babu";
+    users.groups.premura = { };
+    users.systemUsers.premura = {
+      group = "premura";
+      home = "/var/lib/premura";
     };
-    arch.extensions.babu = {
-      label = "babu";
+    arch.extensions.premura = {
+      label = "premura";
       adapter = ./adapter.py;
       requires = lib.optional cfg.localModel "ai";
-      notReady = "/etc/babu/agent.env does not exist";
+      notReady = "/etc/premura/agent.env does not exist";
       # The adapter writes these paths, so `environment.etc` must not name them.
       reservedPaths = [
-        "babu/"
-        "systemd/system/babu.service"
+        "premura/"
+        "systemd/system/premura.service"
       ];
       purge = true;
       manifest = {
         executable = lib.getExe package;
         inherit (cfg) settings;
-        config = "/etc/babu/config.toml";
-        secrets = "/etc/babu/agent.env";
-        unitPath = "/etc/systemd/system/babu.service";
+        config = "/etc/premura/config.toml";
+        secrets = "/etc/premura/agent.env";
+        unitPath = "/etc/systemd/system/premura.service";
         stateHome = "/var/lib";
-        receipt = "/var/lib/nix-config/arch/babu.ready";
-        pending = "/var/lib/nix-config/arch/babu.pending";
-        # With XDG_CONFIG_HOME=/etc, Babu would load /etc/babu/agent.env itself, which only root can read.
+        receipt = "/var/lib/nix-config/arch/premura.ready";
+        pending = "/var/lib/nix-config/arch/premura.pending";
+        # With XDG_CONFIG_HOME=/etc, Premura would load /etc/premura/agent.env itself, which only root can read.
         # A start that always fails is tried for about two hours, with up to five minutes between two tries.
         unit = ''
           [Unit]
-          Description=Babu
+          Description=Premura
           After=network-online.target${modelUnit}
           Wants=network-online.target
           ${lib.optionalString cfg.localModel "Requires=llama-swap.service"}
@@ -64,16 +64,16 @@ in
 
           [Service]
           Type=simple
-          User=babu
-          Group=babu
-          EnvironmentFile=/etc/babu/agent.env
+          User=premura
+          Group=premura
+          EnvironmentFile=/etc/premura/agent.env
           Environment=XDG_STATE_HOME=/var/lib
-          ExecStart=${lib.getExe package} run --config /etc/babu/config.toml
+          ExecStart=${lib.getExe package} run --config /etc/premura/config.toml
           Restart=on-failure
           RestartSec=5
           RestartSteps=5
           RestartMaxDelaySec=5min
-          StateDirectory=babu
+          StateDirectory=premura
           StateDirectoryMode=0750
           NoNewPrivileges=true
           PrivateTmp=true

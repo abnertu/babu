@@ -1,4 +1,4 @@
-from babu.harness.conversion import ScriptConverter
+from premura.harness.conversion import ScriptConverter
 
 
 def test_only_sentences_with_simplified_only_characters_are_converted():

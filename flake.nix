@@ -1,5 +1,5 @@
 {
-  description = "Babu durable agent harness";
+  description = "Self-hosted personal agent";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -52,7 +52,7 @@
 
       # The build compares this list with the dependencies in pyproject.toml.
       dependencies = [
-        # Voice support adds FFmpeg, and Babu only handles text.
+        # Voice support adds FFmpeg, and Premura only handles text.
         (python.pkgs.discordpy.override { withVoice = false; })
         python.pkgs.httpx
         python.pkgs.opencc
@@ -60,7 +60,7 @@
         python.pkgs.pydantic-settings
       ];
 
-      babu = python.pkgs.buildPythonPackage {
+      premura = python.pkgs.buildPythonPackage {
         pname = project.name;
         inherit (project) version;
         inherit dependencies;
@@ -77,11 +77,11 @@
         meta = {
           inherit (project) description;
           license = lib.licenses.mit;
-          mainProgram = "babu";
+          mainProgram = "premura";
         };
       };
 
-      # Python with Babu, as a package or as the working tree, and the tools that import it.
+      # Python with Premura, as a package or as the working tree, and the tools that import it.
       environment =
         package:
         python.withPackages (packages: [
@@ -106,7 +106,7 @@
       ];
 
       quality = pkgs.writeShellApplication {
-        name = "babu-quality";
+        name = "premura-quality";
         runtimeInputs = lintTools ++ [
           pkgs.findutils
           pkgs.git
@@ -126,7 +126,7 @@
             fi
 
             if [ -z "$found" ]; then
-              echo "babu-quality: no $* file" >&2
+              echo "premura-quality: no $* file" >&2
               return 1
             fi
 
@@ -176,8 +176,8 @@
       formatter.${system} = quality;
 
       packages.${system} = {
-        default = self.packages.${system}.babu;
-        babu = python.pkgs.toPythonApplication babu;
+        default = self.packages.${system}.premura;
+        premura = python.pkgs.toPythonApplication premura;
       };
 
       # The service of a machine that Forma manages.
@@ -190,9 +190,9 @@
         };
 
         application =
-          pkgs.runCommand "babu-check"
+          pkgs.runCommand "premura-check"
             {
-              nativeBuildInputs = [ (environment babu) ];
+              nativeBuildInputs = [ (environment premura) ];
             }
             ''
               export HOME="$TMPDIR/home"
@@ -215,14 +215,14 @@
               pytest -q
               mypy
               python scripts/generate_reference.py --check
-              ${lib.getExe self.packages.${system}.babu} check-config --config config.example.toml
+              ${lib.getExe self.packages.${system}.premura} check-config --config config.example.toml
               touch "$out"
             '';
 
         # The other checks do not show that the shell builds.
         development = self.devShells.${system}.default;
 
-        quality = pkgs.runCommand "babu-quality-check" { nativeBuildInputs = [ quality ]; } ''
+        quality = pkgs.runCommand "premura-quality-check" { nativeBuildInputs = [ quality ]; } ''
           export HOME="$TMPDIR/home"
           cp -R ${
             lib.fileset.toSource {
@@ -232,7 +232,7 @@
           } "$TMPDIR/source"
           chmod -R u+w "$TMPDIR/source"
           cd "$TMPDIR/source"
-          babu-quality check
+          premura-quality check
           touch "$out"
         '';
       };

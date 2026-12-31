@@ -1,4 +1,4 @@
-"""Converge the Babu service of an Arch machine. Forma runs this file with its own Python and host_engine."""
+"""Converge the Premura service of an Arch machine. Forma runs this file with its own Python and host_engine."""
 
 from __future__ import annotations
 
@@ -44,14 +44,14 @@ def secret_value(value: str) -> str:
     match = re.fullmatch(r"""[ \t]*(["']?)([^\s"'\\#$]+)\1""", value)
     if match is None:
         raise Conflict(
-            "A value in the Babu secret configuration must be one word without a quotation mark, a backslash, # or $. "
+            "A value in the Premura secret configuration must be one word without a quotation mark, a backslash, # or $. "
             "One pair of quotation marks can surround it. A comment needs its own line"
         )
 
     return match.group(2)
 
 
-class Babu(BaseServiceAdapter[Manifest]):
+class Premura(BaseServiceAdapter[Manifest]):
     def __init__(
         self,
         desired: Manifest,
@@ -73,7 +73,7 @@ class Babu(BaseServiceAdapter[Manifest]):
         text = path.read_text()
         # systemd continues a line after a backslash, also in a comment.
         if "\\" in text or re.search(r"[^\n\t -~\u00a1-\U0010ffff]", text):
-            raise Conflict("Babu secret configuration must hold no backslash and no control character")
+            raise Conflict("Premura secret configuration must hold no backslash and no control character")
 
         for line in text.split("\n"):
             stripped = line.strip(" \t")
@@ -82,14 +82,14 @@ class Babu(BaseServiceAdapter[Manifest]):
 
             match = re.fullmatch(r"(DISCORD_TOKEN|NOTION_TOKEN)=(.+)", stripped)
             if not match or match.group(1) in keys:
-                raise Conflict("Babu secret configuration can hold DISCORD_TOKEN and NOTION_TOKEN only, one time each")
+                raise Conflict("Premura secret configuration can hold DISCORD_TOKEN and NOTION_TOKEN only, one time each")
 
             keys.add(match.group(1))
             values.append(secret_value(match.group(2)))
 
         # The service runs the Discord plugin; check-runtime checks other plugins.
         if "DISCORD_TOKEN" not in keys:
-            raise Conflict("Babu secret configuration must hold DISCORD_TOKEN")
+            raise Conflict("Premura secret configuration must hold DISCORD_TOKEN")
 
         return tuple(values)
 
@@ -99,7 +99,7 @@ class Babu(BaseServiceAdapter[Manifest]):
     def preflight(self) -> None:
         if not self.path("secrets").exists():
             if self.path("receipt").exists():
-                raise Conflict("prepared Babu secrets are missing")
+                raise Conflict("prepared Premura secrets are missing")
 
             raise NotReady(f"{self.path('secrets')} does not exist")
 
@@ -128,9 +128,9 @@ class Babu(BaseServiceAdapter[Manifest]):
             os.unlink(candidate)
 
     def write_config(self) -> bool:
-        """Write config.toml as root:babu 0640; outside / the test user owns it."""
+        """Write config.toml as root:premura 0640; outside / the test user owns it."""
         if self.root == Path("/"):
-            uid, gid = 0, grp.getgrnam("babu").gr_gid
+            uid, gid = 0, grp.getgrnam("premura").gr_gid
         else:
             uid, gid = os.geteuid(), os.getegid()
 
@@ -141,7 +141,7 @@ class Babu(BaseServiceAdapter[Manifest]):
         try:
             self.preflight()
         except NotReady as error:
-            return [Change("-", f"Babu not ready: {error}")]
+            return [Change("-", f"Premura not ready: {error}")]
 
         config_path = self.path("config")
         current = read_managed(config_path)
@@ -161,7 +161,7 @@ class Babu(BaseServiceAdapter[Manifest]):
             unit = Change("=", str(unit_path))
 
         changes = [config, unit]
-        name = "babu.service"
+        name = "premura.service"
         if not self.systemd.is_enabled(name):
             changes.append(Change("~", f"enable {name}"))
 
@@ -179,32 +179,32 @@ class Babu(BaseServiceAdapter[Manifest]):
         self.preflight()
         retry = self.path("pending").exists()
         self.path("pending").touch()
-        self.ensure_metadata(self.path("secrets").parent, "root", "babu", 0o750)
+        self.ensure_metadata(self.path("secrets").parent, "root", "premura", 0o750)
         configured = self.write_config()
         changed = self.write_unit(self.path("unitPath"), self.desired["unit"], self.path("receipt"), self.path("pending"))
         if changed:
             self.systemd.daemon_reload()
 
-        if not self.systemd.is_enabled("babu.service"):
-            self.systemd.enable("babu.service")
+        if not self.systemd.is_enabled("premura.service"):
+            self.systemd.enable("premura.service")
 
-        if not self.systemd.is_active("babu.service"):
+        if not self.systemd.is_active("premura.service"):
             # A unit that used up its start limit refuses a start until systemd forgets the failures.
-            self.run("systemctl", "reset-failed", "babu.service", check=False)
-            self.systemd.start("babu.service")
+            self.run("systemctl", "reset-failed", "premura.service", check=False)
+            self.systemd.start("premura.service")
         elif changed or configured or retry:
-            self.systemd.restart("babu.service")
+            self.systemd.restart("premura.service")
 
         self.path("receipt").touch()
         self.path("pending").unlink(missing_ok=True)
 
     def purge(self) -> None:
-        """Retire the service when Babu leaves the declaration or Forma uninstalls.
+        """Retire the service when Premura leaves the declaration or Forma uninstalls.
 
         The secrets, the state directory and the account stay: they are
         mutable data and credentials that only the operator removes.
         """
-        name = "babu.service"
+        name = "premura.service"
         if self.systemd.is_enabled(name) or self.systemd.is_active(name):
             self.systemd.disable(name, now=True)
 
@@ -218,12 +218,12 @@ class Babu(BaseServiceAdapter[Manifest]):
             self.path(marker).unlink(missing_ok=True)
 
 
-def load(desired: Mapping[str, object], context: AdapterContext) -> Babu:
-    return Babu(validate(Manifest, desired, "Babu manifest"), context=context)
+def load(desired: Mapping[str, object], context: AdapterContext) -> Premura:
+    return Premura(validate(Manifest, desired, "Premura manifest"), context=context)
 
 
 def main() -> int:
-    return run_adapter_cli(load, name="Babu")
+    return run_adapter_cli(load, name="Premura")
 
 
 if __name__ == "__main__":

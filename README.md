@@ -1,9 +1,9 @@
-# Babu
+# Premura
 
-A self-hosted personal agent harness with durable runs, approvals, a local CLI, and optional Discord and Notion plugins.
+Self-hosted personal agent. It saves each run, continues an interrupted run, and stops for your approval. With a local CLI and optional Discord and Notion plugins.
 
-[![Validate](https://github.com/abnertu/babu/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/babu/actions/workflows/validate.yml?query=branch%3Amain)
-[![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fabnertu%2Fbabu%2Fmain%2Fpyproject.toml&query=%24.project%5B%22requires-python%22%5D&label=Python&logo=python&logoColor=white&color=3776AB)](https://www.python.org/)
+[![Validate](https://github.com/abnertu/premura/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/premura/actions/workflows/validate.yml?query=branch%3Amain)
+[![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fabnertu%2Fpremura%2Fmain%2Fpyproject.toml&query=%24.project%5B%22requires-python%22%5D&label=Python&logo=python&logoColor=white&color=3776AB)](https://www.python.org/)
 
 ## What it does
 
@@ -21,20 +21,20 @@ Requirements:
 - an OpenAI-compatible chat endpoint, such as llama-swap, with a model that supports tool calls.
 
 ```bash
-git clone https://github.com/abnertu/babu.git babu
-cd babu
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/babu"
-cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/babu/config.toml"
+git clone https://github.com/abnertu/premura.git premura
+cd premura
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/premura"
+cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/premura/config.toml"
 ```
 
-Set `base_url` and `model` in the `[llm]` section of the configuration. Babu needs a model name that the server offers.
+Set `base_url` and `model` in the `[llm]` section of the configuration. Premura needs a model name that the server offers.
 The example disables both plugins, so local chat needs no Discord or Notion credentials.
 
-Open a shell that has the command `babu`. The flake builds Babu with the Python packages of nixpkgs:
+Open a shell that has the command `premura`. The flake builds Premura with the Python packages of nixpkgs:
 
 ```bash
-nix shell .#babu
-babu --version
+nix shell .#premura
+premura --version
 ```
 
 The commands below run in this shell.
@@ -44,9 +44,9 @@ The commands below run in this shell.
 Check the configuration, then send one message:
 
 ```bash
-babu check-config
-babu check-runtime
-babu chat 'Hello' --session personal
+premura check-config
+premura check-runtime
+premura chat 'Hello' --session personal
 ```
 
 `chat` calls the model and can execute enabled tools. It prints the run ID, the status and the reply.
@@ -54,10 +54,10 @@ babu chat 'Hello' --session personal
 Inspect your runs:
 
 ```bash
-babu runs
-babu show RUN_ID
-babu show RUN_ID --events
-babu show RUN_ID --receipts
+premura runs
+premura show RUN_ID
+premura show RUN_ID --events
+premura show RUN_ID --receipts
 ```
 
 The [command reference](docs/reference/cli.md) lists each command and its options.
@@ -65,10 +65,10 @@ The [command reference](docs/reference/cli.md) lists each command and its option
 Continue or stop a run:
 
 ```bash
-babu resume RUN_ID
-babu resume RUN_ID --input 'Use the cash account'
-babu resume RUN_ID --approve
-babu cancel RUN_ID
+premura resume RUN_ID
+premura resume RUN_ID --input 'Use the cash account'
+premura resume RUN_ID --approve
+premura cancel RUN_ID
 ```
 
 | Status | Meaning | Next step |
@@ -89,16 +89,16 @@ After a crash of a CLI command, `resume` works when the session lease has expire
 
 | Content | Default location |
 | --- | --- |
-| Configuration | `$XDG_CONFIG_HOME/babu/config.toml`, or `~/.config/babu/config.toml` |
+| Configuration | `$XDG_CONFIG_HOME/premura/config.toml`, or `~/.config/premura/config.toml` |
 | Optional environment file | `agent.env` in the same configuration directory |
-| SQLite state | `$XDG_STATE_HOME/babu/babu.db`, or `~/.local/state/babu/babu.db` |
+| SQLite state | `$XDG_STATE_HOME/premura/premura.db`, or `~/.local/state/premura/premura.db` |
 
-Babu needs no root access when it runs as your account.
+Premura needs no root access when it runs as your account.
 Each command accepts `--config PATH` and `--env-file PATH` after its name.
 `harness.state_dir` sets a different state directory.
 A path that you set can start with `~`.
-Babu ignores an XDG variable that holds a relative path.
-Babu loads no `.env` file from the working directory.
+Premura ignores an XDG variable that holds a relative path.
+Premura loads no `.env` file from the working directory.
 
 The [configuration reference](docs/reference/configuration.md) lists each setting with its type, default and limits.
 The context of the model server must hold `harness.max_context_chars` and `llm.max_tokens` together.
@@ -110,14 +110,14 @@ A new run receives the recent completed turns of its session as history.
 By default, the history holds 10 turns from the last two hours. A long history drops its oldest turns.
 An older turn leaves the history, but its run record stays in SQLite.
 
-The bundled [response preferences](src/babu/harness/default_preferences.md) require replies in Taiwanese Traditional Chinese.
-`harness.instructions_path` replaces them with a UTF-8 file that Babu reads at startup.
+The bundled [response preferences](src/premura/harness/default_preferences.md) require replies in Taiwanese Traditional Chinese.
+`harness.instructions_path` replaces them with a UTF-8 file that Premura reads at startup.
 `harness.output_conversion` converts each reply sentence that contains Simplified-only characters to Traditional Chinese.
 Other sentences stay unchanged.
 
 ## Plugins
 
-Plugins are trusted Python code that ships with Babu. The configuration enables each plugin explicitly.
+Plugins are trusted Python code that ships with Premura. The configuration enables each plugin explicitly.
 The model can call only registered tools, and Pydantic validates the arguments of each call.
 The host controls policy, approval, limits and execution receipts.
 Tool definitions show nested arguments and finite choices to simple model templates.
@@ -138,14 +138,14 @@ A disabled plugin needs no credentials.
 6. Start the bot:
 
 ```bash
-babu run
+premura run
 ```
 
 An ordinary message from an allowed user in that channel starts a run.
-While the model runs, Babu shows a loading animation. The reply replaces it.
-Babu adds the emoji `babu_loading` to its Discord application at the first start.
+While the model runs, Premura shows a loading animation. The reply replaces it.
+Premura adds the emoji `premura_loading` to its Discord application at the first start.
 
-At a SIGTERM, Babu interrupts the runs in work and ends. The next start does this work one time:
+At a SIGTERM, Premura interrupts the runs in work and ends. The next start does this work one time:
 
 - It continues each interrupted run of an allowed user, if the run changed within the last run timeout.
 - It names each other interrupted run of an allowed user in the channel, so that you can resume it.
@@ -153,15 +153,7 @@ At a SIGTERM, Babu interrupts the runs in work and ends. The next start does thi
 
 A start tries to continue a run only one time, so a run that breaks the service cannot do it again.
 
-These commands control your own runs:
-
-| Command | Effect |
-| --- | --- |
-| `!babu show RUN_ID` | Show the saved result of the run. |
-| `!babu resume RUN_ID` | Continue an interrupted run. |
-| `!babu approve RUN_ID` | Approve the saved operation. |
-| `!babu answer RUN_ID details` | Supply the missing input. |
-| `!babu cancel RUN_ID` | Cancel the run. |
+Messages that start with `!premura` control your own runs. The [Discord command reference](docs/reference/discord.md) lists them.
 
 ### Notion
 
@@ -184,7 +176,7 @@ On an Arch machine that Forma manages, the module of this flake runs the service
 
 On another host, write the service yourself. A user service can use the XDG paths above, and Home Manager can generate the configuration without secrets.
 Load secrets at runtime. Keep the SQLite state in writable storage.
-Babu does not migrate the configuration or the state of an earlier version.
+Premura does not migrate the configuration or the state of an earlier version.
 The database has a schema number. Each command that needs another number stops and leaves the file unchanged.
 Move that file away to start with an empty database.
 `check-runtime` makes the same comparison, so run it before you restart the service with a new version.

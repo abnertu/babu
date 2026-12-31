@@ -1,7 +1,7 @@
 import pytest
 
-from babu.plugins.notion.schemas.task import CreateTaskArgs
-from babu.plugins.notion.tasks import TaskService
+from premura.plugins.notion.schemas.task import CreateTaskArgs
+from premura.plugins.notion.tasks import TaskService
 
 
 class FakeNotion:
@@ -18,7 +18,7 @@ class FakeNotion:
 
 class FakeResolver:
     async def resolve(self, data_source_id, title_property, reference):
-        from babu.plugins.notion.relations import ResolvedRelation
+        from premura.plugins.notion.relations import ResolvedRelation
 
         return ResolvedRelation("related-id", reference.name or "related")
 
@@ -93,14 +93,14 @@ async def test_description_and_body_remain_within_their_own_limits():
 async def test_task_project_is_written_as_relation():
     notion = FakeNotion()
     service = TaskService(notion, "tasks", {"title": "Name", "project": "Project"}, FakeResolver(), "projects")
-    result = await service.create(CreateTaskArgs(title="部署", project={"name": "Babu"}))
+    result = await service.create(CreateTaskArgs(title="部署", project={"name": "Premura"}))
     assert result.success is True
     assert notion.properties["Project"] == {"relation": [{"id": "related-id"}]}
 
 
 @pytest.mark.asyncio
 async def test_task_auto_detects_schema_and_accepts_string_project():
-    from babu.plugins.notion.schema import NotionSchemaCache
+    from premura.plugins.notion.schema import NotionSchemaCache
 
     class SchemaNotion(FakeNotion):
         async def retrieve_data_source(self, data_source_id):
@@ -141,7 +141,7 @@ async def test_task_auto_detects_schema_and_accepts_string_project():
 async def test_task_list_filters_and_sorts_by_due_date():
     from datetime import date
 
-    from babu.plugins.notion.schemas.query import ListTasksArgs
+    from premura.plugins.notion.schemas.query import ListTasksArgs
 
     class QueryNotion(FakeNotion):
         async def query_data_source(self, data_source_id, body):
@@ -164,7 +164,7 @@ async def test_task_list_filters_and_sorts_by_due_date():
 
 @pytest.mark.asyncio
 async def test_task_list_excludes_done_tasks_by_default():
-    from babu.plugins.notion.schemas.query import ListTasksArgs
+    from premura.plugins.notion.schemas.query import ListTasksArgs
 
     class QueryNotion(FakeNotion):
         async def query_data_source(self, data_source_id, body):
@@ -243,8 +243,8 @@ async def test_task_fills_each_configured_property():
 
 @pytest.mark.asyncio
 async def test_task_list_names_the_related_projects():
-    from babu.plugins.notion.schema import NotionSchemaCache
-    from babu.plugins.notion.schemas.query import ListTasksArgs
+    from premura.plugins.notion.schema import NotionSchemaCache
+    from premura.plugins.notion.schemas.query import ListTasksArgs
 
     class ProjectNotion(FakeNotion):
         async def retrieve_data_source(self, data_source_id):
@@ -255,7 +255,7 @@ async def test_task_list_names_the_related_projects():
 
         async def query_data_source(self, data_source_id, body):
             if data_source_id == "projects":
-                return [{"id": "p1", "properties": {"Name": {"title": [{"plain_text": "Babu"}]}}}]
+                return [{"id": "p1", "properties": {"Name": {"title": [{"plain_text": "Premura"}]}}}]
 
             self.body = body
             relation = {"type": "relation", "relation": [{"id": "p1"}, {"id": "gone"}]}
@@ -265,7 +265,7 @@ async def test_task_list_names_the_related_projects():
     notion = ProjectNotion()
     result = await TaskService(notion, "tasks", schema_cache=NotionSchemaCache(notion)).list(ListTasksArgs(limit=3))
     assert notion.body == {"page_size": 3}
-    tasks = [{"id": "a", "url": "", "Project": ["Babu", "gone"]}, {"id": "b", "url": ""}]
+    tasks = [{"id": "a", "url": "", "Project": ["Premura", "gone"]}, {"id": "b", "url": ""}]
     assert result.data == {"tasks": tasks, "count": 2}
 
 
@@ -273,8 +273,8 @@ async def test_task_list_names_the_related_projects():
 async def test_task_failures_are_results():
     from datetime import date
 
-    from babu.plugins.notion.client import NotionError
-    from babu.plugins.notion.schemas.query import ListTasksArgs
+    from premura.plugins.notion.client import NotionError
+    from premura.plugins.notion.schemas.query import ListTasksArgs
 
     class FailingNotion:
         async def request(self, *args):

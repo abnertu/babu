@@ -2,7 +2,7 @@
 
 # Configuration reference
 
-The settings of `config.toml`. A dot separates the tables. Babu rejects an unknown setting.
+The settings of `config.toml`. A dot separates the tables. Premura rejects an unknown setting.
 
 A kind of table shows its settings at its first appearance. The later ones have the same settings.
 
@@ -10,8 +10,8 @@ A kind of table shows its settings at its first appearance. The later ones have 
 | --- | --- | --- | --- |
 | `harness` | table | none | Limits and behavior of a run. |
 | `harness.timezone` | string | `"Asia/Taipei"` | IANA time zone of dates and of the calendar in the prompt. |
-| `harness.state_dir` | path | `$XDG_STATE_HOME/babu, or ~/.local/state/babu` | Directory of the SQLite state. It can start with `~`. |
-| `harness.instructions_path` | path | none | UTF-8 file that replaces the bundled response preferences. Babu reads it at startup. |
+| `harness.state_dir` | path | `$XDG_STATE_HOME/premura, or ~/.local/state/premura` | Directory of the SQLite state. It can start with `~`. |
+| `harness.instructions_path` | path | none | UTF-8 file that replaces the bundled response preferences. Premura reads it at startup. |
 | `harness.output_conversion` | `s2t`, `s2tw`, `s2hk` | none | OpenCC conversion for each reply sentence that contains Simplified-only characters. |
 | `harness.instructions_max_bytes` | integer, more than 0, at most 1048576 | `32768` | Size limit of the preferences file. |
 | `harness.max_model_calls` | integer, more than 0, at most 100 | `6` | Model calls of one run. |
@@ -37,8 +37,8 @@ A kind of table shows its settings at its first appearance. The later ones have 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `plugins.discord.enabled` | boolean | `false` | Load the plugin. |
-| `plugins.discord.guild_id` | integer, more than 0 | required | Server that Babu listens to. |
-| `plugins.discord.channel_id` | integer, more than 0 | required | Channel that Babu listens to. |
+| `plugins.discord.guild_id` | integer, more than 0 | required | Server that Premura listens to. |
+| `plugins.discord.channel_id` | integer, more than 0 | required | Channel that Premura listens to. |
 | `plugins.discord.owner_user_ids` | list of integer, each more than 0 | required | Users that can start and control runs. At least one. |
 
 ## Notion

@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from babu.llm.client import LLMClient, LLMLimitReached, LLMUnavailable
-from babu.llm.models import Message
+from premura.llm.client import LLMClient, LLMLimitReached, LLMUnavailable
+from premura.llm.models import Message
 
 
 @pytest.mark.asyncio

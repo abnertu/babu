@@ -1,4 +1,4 @@
-# Test the adapter, and render the manifest of a sample machine for it and for Babu.
+# Test the adapter, and render the manifest of a sample machine for it and for Premura.
 # The sample declares the Forma options that the module sets, so no Forma is evaluated.
 {
   lib,
@@ -23,7 +23,7 @@ let
           nixpkgs.hostPlatform = lib.mkOption { type = lib.types.str; };
         };
         config.nixpkgs.hostPlatform = system;
-        config.services.babu = {
+        config.services.premura = {
           enable = true;
           localModel = true;
           settings = {
@@ -44,14 +44,14 @@ let
     ];
   };
 in
-pkgs.runCommand "babu-deployment-check"
+pkgs.runCommand "premura-deployment-check"
   {
     nativeBuildInputs = [
       adapterPython
       pkgs.pyright
-      self.packages.${system}.babu
+      self.packages.${system}.premura
     ];
-    manifest = builtins.toJSON sample.config.arch.extensions.babu.manifest;
+    manifest = builtins.toJSON sample.config.arch.extensions.premura.manifest;
     passAsFile = [ "manifest" ];
   }
   ''
@@ -63,6 +63,6 @@ pkgs.runCommand "babu-deployment-check"
     pyright --pythonpath ${adapterPython}/bin/python .
     python test_adapter.py
     python render_sample.py "$manifestPath" config.toml
-    babu check-config --config config.toml
+    premura check-config --config config.toml
     touch "$out"
   ''

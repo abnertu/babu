@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from babu.plugins.notion.client import NotionClient, NotionError
+from premura.plugins.notion.client import NotionClient, NotionError
 
 
 @pytest.mark.asyncio

@@ -2,10 +2,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from babu.harness.models import ExecutionContext
-from babu.plugins.notion.config import NotionSettings
-from babu.plugins.notion.plugin import NotionPlugin
-from babu.plugins.notion.schemas.task import CreateTaskArgs
+from premura.harness.models import ExecutionContext
+from premura.plugins.notion.config import NotionSettings
+from premura.plugins.notion.plugin import NotionPlugin
+from premura.plugins.notion.schemas.task import CreateTaskArgs
 
 
 @pytest.mark.asyncio

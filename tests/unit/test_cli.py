@@ -14,11 +14,11 @@ from uuid import uuid4
 
 import pytest
 
-from babu.bootstrap import open_store
-from babu.config import ApplicationConfig
-from babu.harness.models import RunState, RunStatus
-from babu.main import main
-from babu.plugins.cli import request
+from premura.bootstrap import open_store
+from premura.config import ApplicationConfig
+from premura.harness.models import RunState, RunStatus
+from premura.main import main
+from premura.plugins.cli import request
 
 
 def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
@@ -40,7 +40,7 @@ def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    directory = tmp_path / "config/babu"
+    directory = tmp_path / "config/premura"
     directory.mkdir(parents=True)
     config = directory / "config.toml"
     config.write_text(f'[llm]\nbase_url = "http://127.0.0.1:{server.server_port}/v1"\nmodel = "fixture"\n')
@@ -63,7 +63,7 @@ def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
 
     def cli(*args):
         return subprocess.run(
-            [sys.executable, "-m", "babu.main", *args], env=env, capture_output=True, text=True, timeout=10, check=True
+            [sys.executable, "-m", "premura.main", *args], env=env, capture_output=True, text=True, timeout=10, check=True
         )
 
     try:
@@ -75,7 +75,7 @@ def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
         assert state["content"] == "fixture reply"
         events = [json.loads(line) for line in cli("show", run_id, "--events").stdout.splitlines()]
         assert [event["kind"] for event in events] == ["RunStarted", "ModelStarted", "RunFinished"]
-        assert (tmp_path / "state/babu/babu.db").is_file()
+        assert (tmp_path / "state/premura/premura.db").is_file()
         # Inspection remains available when an enabled integration's credentials are missing.
         config.write_text(
             config.read_text() + "\n[plugins.notion]\nenabled = true\n"
@@ -104,7 +104,7 @@ def cli(tmp_path, monkeypatch, capsys):
     config.write_text('[llm]\nbase_url = "http://127.0.0.1:9/v1"\nmodel = "fixture"\n')
 
     def run(command, *args):
-        monkeypatch.setattr(sys, "argv", ["babu", command, "--config", str(config), *args])
+        monkeypatch.setattr(sys, "argv", ["premura", command, "--config", str(config), *args])
         main()
 
         return capsys.readouterr().out
@@ -158,7 +158,7 @@ def test_cli_resume_passes_the_answer_and_the_approval(cli):
 
 @pytest.mark.parametrize("command", [["check-runtime"], ["runs"], ["run"]])
 def test_cli_refuses_a_database_of_another_schema(cli, tmp_path, capsys, command):
-    path = tmp_path / "state/babu/babu.db"
+    path = tmp_path / "state/premura/premura.db"
     saved_run(cli.config, RunStatus.COMPLETED)
     assert "valid" in cli("check-runtime")
     with closing(sqlite3.connect(path)) as connection:
@@ -191,7 +191,7 @@ def test_cli_run_takes_the_session_of_a_killed_process(cli, monkeypatch):
     async def serve(config, env_file, harness):
         states.append(await harness.start(message))
 
-    monkeypatch.setattr("babu.main._serve_discord", serve)
+    monkeypatch.setattr("premura.main._serve_discord", serve)
     cli("run")
     assert [state.request.principal_id for state in states] == ["discord:1"]
     # A `chat` in another process keeps its session, and its refused request leaves no run.
@@ -228,14 +228,14 @@ def test_cli_run_ends_in_order_at_a_sigterm(cli, monkeypatch, tmp_path, working)
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(harness.start(request("late", "default")), 5)
 
-    monkeypatch.setattr("babu.main._serve_discord", serve)
+    monkeypatch.setattr("premura.main._serve_discord", serve)
     previous = signal.signal(signal.SIGTERM, unhandled)
     try:
         cli("run")
     finally:
         signal.signal(signal.SIGTERM, previous)
 
-    with closing(sqlite3.connect(tmp_path / "state/babu/babu.db")) as connection:
+    with closing(sqlite3.connect(tmp_path / "state/premura/premura.db")) as connection:
         assert connection.execute("SELECT status FROM runs ORDER BY rowid").fetchall() == [("running",), ("queued",)] * working
         assert connection.execute("SELECT * FROM session_leases").fetchall() == []
 
@@ -256,7 +256,7 @@ def test_cli_run_starts_only_an_enabled_discord_plugin(cli, monkeypatch, tmp_pat
         async def start(self, token):
             started.append((self.channel, token))
 
-    monkeypatch.setattr("babu.plugins.discord.bot.DiscordPlugin", Transport)
+    monkeypatch.setattr("premura.plugins.discord.bot.DiscordPlugin", Transport)
     monkeypatch.delenv("DISCORD_TOKEN", raising=False)
     with pytest.raises(SystemExit):
         cli("run")

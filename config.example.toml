@@ -7,7 +7,7 @@ model = "Qwen4-35B-A3B"
 
 [harness]
 # timezone = "Asia/Taipei"
-# instructions_path = "~/.config/babu/instructions.md"
+# instructions_path = "~/.config/premura/instructions.md"
 # output_conversion = "s2tw"
 
 # Enable only the plugins you need. Disabled plugins require no credentials.

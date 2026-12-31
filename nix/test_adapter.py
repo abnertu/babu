@@ -42,31 +42,31 @@ class FakeRun:
         return FakeProcess(output, "", code)
 
 
-class BabuTests(unittest.TestCase):
+class PremuraTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         for directory in (
-            "etc/babu",
+            "etc/premura",
             "etc/systemd/system",
             "var/lib/nix-config/arch",
             "bin",
         ):
             (self.root / directory).mkdir(parents=True)
 
-        executable = self.root / "bin/babu"
+        executable = self.root / "bin/premura"
         executable.touch()
         self.desired: adapter.Manifest = {
             "executable": str(executable),
             "settings": {"llm": {"max_tokens": 4096}},
-            "config": "/etc/babu/config.toml",
-            "secrets": "/etc/babu/agent.env",
+            "config": "/etc/premura/config.toml",
+            "secrets": "/etc/premura/agent.env",
             "stateHome": "/var/lib",
-            "unitPath": "/etc/systemd/system/babu.service",
-            "receipt": "/var/lib/nix-config/arch/babu.ready",
-            "pending": "/var/lib/nix-config/arch/babu.pending",
-            "unit": "[Service]\nExecStart=/nix/store/babu\n",
+            "unitPath": "/etc/systemd/system/premura.service",
+            "receipt": "/var/lib/nix-config/arch/premura.ready",
+            "pending": "/var/lib/nix-config/arch/premura.pending",
+            "unit": "[Service]\nExecStart=/nix/store/premura\n",
         }
         self.fake_run = FakeRun()
         patch = mock.patch("host_engine.native.subprocess.run", self.fake_run)
@@ -74,25 +74,25 @@ class BabuTests(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def write_secrets(self):
-        secrets = self.root / "etc/babu/agent.env"
+        secrets = self.root / "etc/premura/agent.env"
         secrets.write_text("DISCORD_TOKEN=synthetic-discord\nNOTION_TOKEN=synthetic-notion\n")
         secrets.chmod(0o600)
 
     def subject(self):
-        return adapter.Babu(self.desired, root=self.root)
+        return adapter.Premura(self.desired, root=self.root)
 
     def test_first_missing_configuration_is_not_ready(self):
         with self.assertRaises(adapter.NotReady):
             self.subject().preflight()
 
     def test_missing_prepared_configuration_is_drift(self):
-        (self.root / "var/lib/nix-config/arch/babu.ready").touch()
+        (self.root / "var/lib/nix-config/arch/premura.ready").touch()
         with self.assertRaises(adapter.Conflict):
             self.subject().preflight()
 
     def test_invalid_secrets_do_not_enter_diagnostics(self):
         self.write_secrets()
-        secrets = self.root / "etc/babu/agent.env"
+        secrets = self.root / "etc/premura/agent.env"
         for content in (
             "DISCORD_TOKEN=synthetic-private\nUNKNOWN=value\n",
             "DISCORD_TOKEN=${UNAVAILABLE:-synthetic-private}\n",
@@ -119,11 +119,11 @@ class BabuTests(unittest.TestCase):
         self.write_secrets()
         subject = self.subject()
         subject.converge()
-        self.assertIn("babu.service", self.fake_run.enabled)
-        self.assertIn("babu.service", self.fake_run.active)
-        self.assertTrue((self.root / "var/lib/nix-config/arch/babu.ready").exists())
-        self.assertFalse((self.root / "var/lib/nix-config/arch/babu.pending").exists())
-        unit = self.root / "etc/systemd/system/babu.service"
+        self.assertIn("premura.service", self.fake_run.enabled)
+        self.assertIn("premura.service", self.fake_run.active)
+        self.assertTrue((self.root / "var/lib/nix-config/arch/premura.ready").exists())
+        self.assertFalse((self.root / "var/lib/nix-config/arch/premura.pending").exists())
+        unit = self.root / "etc/systemd/system/premura.service"
         before = unit.stat().st_ino
         calls = len(self.fake_run.calls)
         subject.converge()
@@ -135,21 +135,21 @@ class BabuTests(unittest.TestCase):
         self.write_secrets()
         self.subject().converge()
         self.subject().purge()
-        self.assertNotIn("babu.service", self.fake_run.enabled | self.fake_run.active)
-        self.assertFalse((self.root / "etc/systemd/system/babu.service").exists())
-        self.assertFalse((self.root / "etc/babu/config.toml").exists())
-        self.assertTrue((self.root / "etc/babu/agent.env").exists())
+        self.assertNotIn("premura.service", self.fake_run.enabled | self.fake_run.active)
+        self.assertFalse((self.root / "etc/systemd/system/premura.service").exists())
+        self.assertFalse((self.root / "etc/premura/config.toml").exists())
+        self.assertTrue((self.root / "etc/premura/agent.env").exists())
         self.assertIn(("systemctl", "daemon-reload"), self.fake_run.calls)
-        self.assertFalse((self.root / "var/lib/nix-config/arch/babu.ready").exists())
+        self.assertFalse((self.root / "var/lib/nix-config/arch/premura.ready").exists())
 
     def test_plan_reports_readiness_config_unit_and_service_then_agrees(self):
         self.assertEqual(self.subject().plan()[0].kind, "-")
         self.write_secrets()
         lines = [f"{c.kind} {c.text}" for c in self.subject().plan()]
-        unit = self.root / "etc/systemd/system/babu.service"
+        unit = self.root / "etc/systemd/system/premura.service"
         self.assertIn(f"+ {unit}", lines)
-        self.assertIn(f"+ {self.root / 'etc/babu/config.toml'}", lines)
-        self.assertIn("~ start babu.service", lines)
+        self.assertIn(f"+ {self.root / 'etc/premura/config.toml'}", lines)
+        self.assertIn("~ start premura.service", lines)
         self.assertFalse(unit.exists())
         self.subject().converge()
         lines = [f"{c.kind} {c.text}" for c in self.subject().plan()]
@@ -161,23 +161,23 @@ class BabuTests(unittest.TestCase):
         self.desired["settings"] = {"llm": {"max_tokens": 16384}}
         calls = len(self.fake_run.calls)
         self.subject().converge()
-        config = (self.root / "etc/babu/config.toml").read_text()
+        config = (self.root / "etc/premura/config.toml").read_text()
         self.assertIn("max_tokens = 16384", config)
-        self.assertIn(("systemctl", "restart", "babu.service"), self.fake_run.calls[calls:])
+        self.assertIn(("systemctl", "restart", "premura.service"), self.fake_run.calls[calls:])
 
     def test_secrets_that_others_can_read_stop_before_any_change(self):
         self.write_secrets()
-        (self.root / "etc/babu/agent.env").chmod(0o640)
+        (self.root / "etc/premura/agent.env").chmod(0o640)
         with self.assertRaises(adapter.Conflict):
             self.subject().converge()
 
         self.assertEqual(self.fake_run.calls, [])
-        self.assertFalse((self.root / "etc/babu/config.toml").exists())
+        self.assertFalse((self.root / "etc/premura/config.toml").exists())
 
-    def test_settings_that_babu_refuses_keep_the_live_service(self):
+    def test_settings_that_premura_refuses_keep_the_live_service(self):
         self.write_secrets()
         self.subject().converge()
-        config = self.root / "etc/babu/config.toml"
+        config = self.root / "etc/premura/config.toml"
         before = config.read_text()
         self.desired["settings"] = {"llm": {"max_tokens": 1}}
         calls = len(self.fake_run.calls)
@@ -200,7 +200,7 @@ class BabuTests(unittest.TestCase):
 
     def test_foreign_unit_is_rejected_before_replacement(self):
         self.write_secrets()
-        (self.root / "etc/systemd/system/babu.service").write_text("foreign\n")
+        (self.root / "etc/systemd/system/premura.service").write_text("foreign\n")
         with self.assertRaises(adapter.Conflict):
             self.subject().converge()
 
@@ -228,7 +228,7 @@ class BabuTests(unittest.TestCase):
             subject.run("probe")
 
         with (
-            mock.patch.object(adapter.Babu, "preflight", probe),
+            mock.patch.object(adapter.Premura, "preflight", probe),
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(errors),
         ):
@@ -243,7 +243,7 @@ class BabuTests(unittest.TestCase):
         executable = Path(self.desired["executable"])
         executable.write_text(f"#!{sys.executable}\nimport sys\nprint(sys.argv[0])\n")
         executable.chmod(0o755)
-        subject = adapter.Babu(self.desired, root=self.root, context=adapter.AdapterContext(verbose=True))
+        subject = adapter.Premura(self.desired, root=self.root, context=adapter.AdapterContext(verbose=True))
         output = io.StringIO()
         env = shutil.which("env")
         assert env is not None
@@ -259,7 +259,7 @@ class BabuTests(unittest.TestCase):
 
     def test_command_failures_keep_streams_and_redact_secrets_in_both_modes(self):
         self.write_secrets()
-        secrets = self.root / "etc/babu/agent.env"
+        secrets = self.root / "etc/premura/agent.env"
         token = "synthetic-discord"
         for content in (
             "# operator comment\nDISCORD_TOKEN=synthetic-discord\n",
@@ -280,7 +280,7 @@ class BabuTests(unittest.TestCase):
             for verbose in (False, True):
                 for failure in failures:
                     with self.subTest(content=content, verbose=verbose, failure=type(failure).__name__):
-                        subject = adapter.Babu(
+                        subject = adapter.Premura(
                             self.desired,
                             root=self.root,
                             context=adapter.AdapterContext(verbose=verbose),
@@ -333,11 +333,11 @@ class BabuTests(unittest.TestCase):
         ):
             self.subject().converge()
 
-        pending = self.root / "var/lib/nix-config/arch/babu.pending"
+        pending = self.root / "var/lib/nix-config/arch/premura.pending"
         self.assertTrue(pending.exists())
         calls = len(self.fake_run.calls)
         self.subject().converge()
-        self.assertIn(("systemctl", "restart", "babu.service"), self.fake_run.calls[calls:])
+        self.assertIn(("systemctl", "restart", "premura.service"), self.fake_run.calls[calls:])
         self.assertFalse(pending.exists())
 
 

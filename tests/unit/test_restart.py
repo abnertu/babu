@@ -1,4 +1,4 @@
-"""The Discord service on a real store: what it continues and sends after a stop."""
+"""The Discord service on a real store: its commands, and what it continues and sends after a stop."""
 
 import asyncio
 import time
@@ -6,18 +6,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from babu.config import HarnessSettings
-from babu.harness.models import RunRequest, RunState, RunStatus
-from babu.harness.runner import RunRunner
-from babu.harness.store import Database, RunStore
-from babu.llm.models import AssistantResponse, Message, ToolCall
-from babu.plugins.discord.bot import DiscordPlugin
-from babu.plugins.discord.config import DiscordSettings
-from babu.schemas.common import StrictModel, ToolResult
-from babu.tools.base import RegisteredTool, ToolRisk
-from babu.tools.executor import ToolExecutor
-from babu.tools.policy import Policy
-from babu.tools.registry import ToolRegistry
+from premura.config import HarnessSettings
+from premura.harness.models import RunRequest, RunState, RunStatus
+from premura.harness.runner import RunRunner
+from premura.harness.store import Database, RunStore
+from premura.llm.models import AssistantResponse, Message, ToolCall
+from premura.plugins.discord.bot import DiscordPlugin
+from premura.plugins.discord.config import DiscordSettings
+from premura.schemas.common import StrictModel, ToolResult
+from premura.tools.base import RegisteredTool, ToolRisk
+from premura.tools.executor import ToolExecutor
+from premura.tools.policy import Policy
+from premura.tools.registry import ToolRegistry
 
 REPEAT = "Sent again after a restart. It can be a repeat."
 
@@ -161,7 +161,7 @@ async def test_start_leaves_a_run_outside_the_limits_for_a_manual_resume(service
     await service.age(run_id, age)
     sent = await service.restart()
     assert len(sent) == messages
-    assert all(f"!babu resume {run_id}" in text for text in sent)
+    assert all(f"!premura resume {run_id}" in text for text in sent)
     assert service.model_calls == []
     result = await service.harness.resume(run_id, f"discord:{place.get('user', 1)}")
     assert result.status == RunStatus.COMPLETED
@@ -203,7 +203,7 @@ async def test_start_tries_a_run_one_time_and_still_serves_the_others(service, m
     assert attempts == [bad]
     assert sorted(text for text in sent if bad not in text) == ["reply to second", "reply to third"]
     (skipped,) = [text for text in sent if bad in text]
-    assert f"!babu resume {bad}" in skipped
+    assert f"!premura resume {bad}" in skipped
 
     monkeypatch.undo()
     assert (await service.harness.resume(bad, "discord:1")).status == RunStatus.COMPLETED
@@ -341,7 +341,7 @@ async def test_command_during_the_automatic_resume_gives_one_reply(service, comm
     entered, released = hold(service)
     ready = asyncio.create_task(service.plugin.on_ready())
     await entered.wait()
-    control = asyncio.create_task(service.plugin.on_message(message(f"!babu {command} {run_id}", service.channel)))
+    control = asyncio.create_task(service.plugin.on_message(message(f"!premura {command} {run_id}", service.channel)))
     await asyncio.sleep(0.05)
     released.set()
     await asyncio.gather(ready, control)
@@ -387,7 +387,7 @@ async def test_cancelled_message_leaves_the_answer_to_the_command(service, waits
         await asyncio.sleep(0.05)
 
     run_id = (await service.store.by_event("discord", "second" if waits else "first", "discord:1")).id
-    await service.plugin.on_message(message(f"!babu cancel {run_id}", service.channel))
+    await service.plugin.on_message(message(f"!premura cancel {run_id}", service.channel))
     released.set()
     await asyncio.gather(*tasks)
     assert [text.partition("\n")[0] for text in service.channel.sent if text != "loading"] == ["Cancelled."]
@@ -395,7 +395,7 @@ async def test_cancelled_message_leaves_the_answer_to_the_command(service, waits
     assert service.channel.edited == ["reply to first"] * waits
     await until(lambda: service.channel.deleted == ["loading"] * (not waits))
     for command in ("show", "resume"):
-        await service.plugin.on_message(message(f"!babu {command} {run_id}", service.channel))
+        await service.plugin.on_message(message(f"!premura {command} {run_id}", service.channel))
         assert service.channel.sent[-1].startswith("Cancelled.")
         service.channel.sent.pop()
 
@@ -423,7 +423,7 @@ async def test_automatic_resume_leaves_a_run_that_a_command_continued(service, a
         return found
 
     service.store.undelivered = undelivered
-    control = asyncio.create_task(service.plugin.on_message(message(f"!babu resume {run_id}", service.channel)))
+    control = asyncio.create_task(service.plugin.on_message(message(f"!premura resume {run_id}", service.channel)))
     await entered.wait()
     ready = asyncio.create_task(service.plugin.on_ready())
     await asyncio.sleep(0.05)
@@ -431,3 +431,39 @@ async def test_automatic_resume_leaves_a_run_that_a_command_continued(service, a
     await asyncio.gather(ready, control)
     (text,) = service.channel.sent
     assert ("Which account?" if asks else "reply to question") in text
+
+
+@pytest.mark.parametrize(
+    ("command", "before", "after", "reply"),
+    [
+        ("show run", RunStatus.COMPLETED, RunStatus.COMPLETED, "Saved text"),
+        ("cancel run", RunStatus.AWAITING_INPUT, RunStatus.CANCELLED, "Cancelled."),
+        ("resume run", RunStatus.RUNNING, RunStatus.COMPLETED, "reply to question"),
+        ("approve run", RunStatus.AWAITING_APPROVAL, RunStatus.COMPLETED, "reply to question"),
+        ("answer run cash account", RunStatus.AWAITING_INPUT, RunStatus.COMPLETED, "reply to cash account"),
+        ("resume run", RunStatus.AWAITING_APPROVAL, RunStatus.AWAITING_APPROVAL, "Approval decision required"),
+        ("answer run", RunStatus.AWAITING_INPUT, RunStatus.AWAITING_INPUT, "!premura answer RUN_ID DETAILS"),
+        ("approve", RunStatus.AWAITING_APPROVAL, RunStatus.AWAITING_APPROVAL, "!premura answer RUN_ID DETAILS"),
+        ("unknown run", RunStatus.RUNNING, RunStatus.RUNNING, "!premura answer RUN_ID DETAILS"),
+    ],
+)
+async def test_command_changes_the_saved_run_and_answers(service, command, before, after, reply):
+    if before == RunStatus.AWAITING_APPROVAL:
+        service.risk = ToolRisk.WRITE_SENSITIVE
+        await service.stop()
+        await service.start()
+
+    await run_of_state(service, before, content="Saved text", approval_expires_at=time.time() + 60)
+    await service.plugin.on_message(message(f"!premura {command}", service.channel))
+    assert (await service.store.get("run", "discord:1")).status == after
+    (text,) = service.channel.sent
+    assert reply in text
+
+
+async def test_command_does_not_reach_the_run_of_another_owner(service):
+    await run_of_state(service, RunStatus.AWAITING_INPUT)
+    other = message("!premura cancel run", service.channel)
+    other.author.id = 4
+    await service.plugin.on_message(other)
+    assert service.channel.sent == ["Run not found"]
+    assert (await service.store.get("run", "discord:1")).status == RunStatus.AWAITING_INPUT

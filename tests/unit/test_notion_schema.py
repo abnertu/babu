@@ -1,6 +1,6 @@
 import pytest
 
-from babu.plugins.notion.schema import NotionSchemaCache
+from premura.plugins.notion.schema import NotionSchemaCache
 
 
 class FakeClient:
@@ -154,7 +154,7 @@ async def test_resolve_task_properties_detection():
 
 @pytest.mark.asyncio
 async def test_get_property_options_and_summary():
-    from babu.plugins.notion.mapping import extract_page_properties
+    from premura.plugins.notion.mapping import extract_page_properties
 
     class FullFakeClient(FakeClient):
         async def query_data_source(self, data_source_id, body=None):
@@ -219,7 +219,7 @@ async def test_get_property_options_and_summary():
 
 
 def test_page_properties_are_read_by_their_type():
-    from babu.plugins.notion.mapping import extract_page_properties
+    from premura.plugins.notion.mapping import extract_page_properties
 
     values = {
         "note": ({"type": "rich_text", "rich_text": [{"plain_text": " a"}, {"plain_text": "b "}]}, "ab"),

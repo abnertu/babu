@@ -2,11 +2,11 @@ from datetime import date
 
 import pytest
 
-from babu.plugins.notion.client import NotionError
-from babu.plugins.notion.finance import FinanceService
-from babu.plugins.notion.relations import ResolvedRelation
-from babu.plugins.notion.schemas.expense import AddExpenseArgs, AddTransactionArgs
-from babu.plugins.notion.schemas.query import QueryExpensesArgs
+from premura.plugins.notion.client import NotionError
+from premura.plugins.notion.finance import FinanceService
+from premura.plugins.notion.relations import ResolvedRelation
+from premura.plugins.notion.schemas.expense import AddExpenseArgs, AddTransactionArgs
+from premura.plugins.notion.schemas.query import QueryExpensesArgs
 
 
 class FakeNotion:
@@ -43,7 +43,7 @@ async def test_expense_writes_category_and_account_relations():
 
 @pytest.mark.asyncio
 async def test_expense_auto_detects_schema_and_accepts_string_relations():
-    from babu.plugins.notion.schema import NotionSchemaCache
+    from premura.plugins.notion.schema import NotionSchemaCache
 
     class SchemaNotion(FakeNotion):
         async def retrieve_data_source(self, data_source_id):
@@ -118,7 +118,7 @@ class SchemaFinance(FakeNotion):
 
 
 def finance(notion, **options):
-    from babu.plugins.notion.schema import NotionSchemaCache
+    from premura.plugins.notion.schema import NotionSchemaCache
 
     return FinanceService(notion, "transactions", resolver=FakeResolver(), schema_cache=NotionSchemaCache(notion), **options)
 

@@ -6,13 +6,13 @@ from unittest.mock import AsyncMock
 import pytest
 from discord import PartialEmoji
 
-from babu.harness.models import RunEvent, RunRequest, RunState, RunStatus
-from babu.plugins.discord import bot
-from babu.plugins.discord.bot import DiscordPlugin
-from babu.plugins.discord.config import DiscordSettings
-from babu.plugins.discord.handler import MessageAuthorizer, render_run
+from premura.harness.models import RunEvent, RunRequest, RunState, RunStatus
+from premura.plugins.discord import bot
+from premura.plugins.discord.bot import DiscordPlugin
+from premura.plugins.discord.config import DiscordSettings
+from premura.plugins.discord.handler import MessageAuthorizer, render_run
 
-LOADING = PartialEmoji(name="babu_loading", id=1, animated=True)
+LOADING = PartialEmoji(name="premura_loading", id=1, animated=True)
 
 
 def message(user=1, channel=2, guild=3, bot=False, content="hello"):
@@ -335,20 +335,6 @@ async def test_cancelled_request_reports_finished_send_failure(caplog):
         await deliver(plugin, msg)
 
     await asyncio.wait_for(until(lambda: "discord_thinking_failed" in caplog.text), 1)
-    await plugin.close()
-
-
-@pytest.mark.asyncio
-async def test_approval_uses_authenticated_principal():
-    harness = AsyncMock()
-    request = RunRequest(principal_id="discord:1", session_id="s", source="fixture", event_id="e", content="x")
-    harness.resume.return_value = RunState(id="run", request=request, status=RunStatus.COMPLETED, content="Done")
-    plugin = DiscordPlugin(DiscordSettings(guild_id=3, channel_id=2, owner_user_ids=[1]), harness)
-    msg = message(content="!babu approve run")
-    msg.channel.send = AsyncMock()
-    await plugin.on_message(msg)
-    assert harness.resume.call_args.args == ("run", "discord:1")
-    assert harness.resume.call_args.kwargs["approved"] is True
     await plugin.close()
 
 

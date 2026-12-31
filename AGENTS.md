@@ -37,7 +37,7 @@
   nix develop -c python scripts/generate_reference.py
   nix develop -c pytest -q
   nix flake check --show-trace --print-build-logs
-  nix build --no-link --show-trace --print-build-logs .#babu
+  nix build --no-link --show-trace --print-build-logs .#premura
   git diff --check
   ```
 
@@ -96,7 +96,7 @@
 - Declare each setting, command and tool with a description. `docs/reference/` comes from these declarations.
 - Treat a tool description as model input. Try the change with a model.
 - Read `docs/reference/configuration.md` before changing configuration or setup instructions.
-- Read `src/babu/harness/default_preferences.md` before changing response preferences or instruction loading.
+- Read `src/premura/harness/default_preferences.md` before changing response preferences or instruction loading.
 - Preserve that file as runtime model input.
 - Read [harness execution](docs/harness.md) before changing run recovery, tool execution, or plugin contracts.
 
@@ -106,7 +106,7 @@
 - Add capabilities through the explicit tool registry.
 - Validate arguments with Pydantic schemas.
 - Do not add arbitrary shell, filesystem, HTTP, or Notion capabilities to the LLM.
-- Preserve production configuration and runtime data, including deployments at `/etc/babu` and `/var/lib/babu`.
+- Preserve production configuration and runtime data, including deployments at `/etc/premura` and `/var/lib/premura`.
 
 ## Deployment
 

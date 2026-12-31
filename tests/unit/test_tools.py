@@ -2,13 +2,13 @@ from datetime import date
 
 import pytest
 
-from babu.harness.models import ExecutionContext
-from babu.plugins.notion.schemas.expense import AddExpenseArgs
-from babu.plugins.notion.schemas.task import CreateTaskArgs
-from babu.tools.base import RegisteredTool, ToolRisk
-from babu.tools.executor import ToolExecutor
-from babu.tools.policy import Policy
-from babu.tools.registry import ToolRegistry
+from premura.harness.models import ExecutionContext
+from premura.plugins.notion.schemas.expense import AddExpenseArgs
+from premura.plugins.notion.schemas.task import CreateTaskArgs
+from premura.tools.base import RegisteredTool, ToolRisk
+from premura.tools.executor import ToolExecutor
+from premura.tools.policy import Policy
+from premura.tools.registry import ToolRegistry
 
 CONTEXT = ExecutionContext("local:1", "test", "run", "operation")
 
@@ -40,7 +40,7 @@ async def test_invalid_arguments_do_not_execute():
 @pytest.mark.asyncio
 async def test_sensitive_tools_require_confirmation():
     async def handler(_, context):
-        from babu.schemas.common import ToolResult
+        from premura.schemas.common import ToolResult
 
         return ToolResult.ok()
 
@@ -53,10 +53,10 @@ async def test_sensitive_tools_require_confirmation():
 
 @pytest.mark.asyncio
 async def test_get_database_info_tool_execution():
-    from babu.plugins.notion.schemas.query import GetDatabaseInfoArgs
+    from premura.plugins.notion.schemas.query import GetDatabaseInfoArgs
 
     async def handler(args, context):
-        from babu.schemas.common import ToolResult
+        from premura.schemas.common import ToolResult
 
         return ToolResult.ok({"options": ["餐飲", "娛樂"]})
 
@@ -78,7 +78,7 @@ async def test_get_database_info_tool_execution():
 
 
 def test_tool_parameters_are_flat_and_describe_their_constraints():
-    from babu.tools.schema import tool_parameters
+    from premura.tools.schema import tool_parameters
 
     color = {"type": "string", "enum": ["red", "blue"], "description": "A color."}
     nullable = {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}
@@ -129,7 +129,7 @@ def test_tool_parameters_are_flat_and_describe_their_constraints():
 
 
 def test_tool_parameters_keep_the_definitions_of_a_recursive_reference():
-    from babu.tools.schema import tool_parameters
+    from premura.tools.schema import tool_parameters
 
     node = {"type": "object", "properties": {"next": {"$ref": "#/$defs/Node"}}}
     assert tool_parameters({"$defs": {"Node": node}, "$ref": "#/$defs/Node"}) == {**node, "$defs": {"Node": node}}

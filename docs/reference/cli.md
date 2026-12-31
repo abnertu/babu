@@ -3,10 +3,10 @@
 # Command reference
 
 ```text
-usage: babu [-h] [--version]
-            {run,chat,check-config,check-runtime,runs,show,resume,cancel} ...
+usage: premura [-h] [--version]
+               {run,chat,check-config,check-runtime,runs,show,resume,cancel} ...
 
-A personal agent harness with durable runs.
+Self-hosted personal agent.
 
 positional arguments:
   {run,chat,check-config,check-runtime,runs,show,resume,cancel}
@@ -29,28 +29,28 @@ options:
   --version             show program's version number and exit
 ```
 
-## `babu run`
+## `premura run`
 
 ```text
-usage: babu run [-h] [--config CONFIG] [--env-file ENV_FILE]
+usage: premura run [-h] [--config CONFIG] [--env-file ENV_FILE]
 
 Start the Discord transport.
 
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
 ```
 
-## `babu chat`
+## `premura chat`
 
 ```text
-usage: babu chat [-h] [--config CONFIG] [--env-file ENV_FILE]
-                 [--session SESSION]
-                 message
+usage: premura chat [-h] [--config CONFIG] [--env-file ENV_FILE]
+                    [--session SESSION]
+                    message
 
 Send one message. The model can execute the enabled tools.
 
@@ -60,33 +60,33 @@ positional arguments:
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
   --session SESSION    session that supplies the history; default: default
 ```
 
-## `babu check-config`
+## `premura check-config`
 
 ```text
-usage: babu check-config [-h] [--config CONFIG] [--env-file ENV_FILE]
+usage: premura check-config [-h] [--config CONFIG] [--env-file ENV_FILE]
 
 Validate the configuration. It contacts no service.
 
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
 ```
 
-## `babu check-runtime`
+## `premura check-runtime`
 
 ```text
-usage: babu check-runtime [-h] [--config CONFIG] [--env-file ENV_FILE]
+usage: premura check-runtime [-h] [--config CONFIG] [--env-file ENV_FILE]
 
 Validate the configuration, the credentials of the enabled plugins and the
 schema of the database. It contacts no service.
@@ -94,34 +94,34 @@ schema of the database. It contacts no service.
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
 ```
 
-## `babu runs`
+## `premura runs`
 
 ```text
-usage: babu runs [-h] [--config CONFIG] [--env-file ENV_FILE]
+usage: premura runs [-h] [--config CONFIG] [--env-file ENV_FILE]
 
 List the ID, the status and the session of your 20 most recent runs.
 
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
 ```
 
-## `babu show`
+## `premura show`
 
 ```text
-usage: babu show [-h] [--config CONFIG] [--env-file ENV_FILE] [--events |
-                 --receipts]
-                 run_id
+usage: premura show [-h] [--config CONFIG] [--env-file ENV_FILE] [--events |
+                    --receipts]
+                    run_id
 
 Print the saved state of a run.
 
@@ -131,20 +131,20 @@ positional arguments:
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
   --events             print the events of the run
   --receipts           print the arguments and full results of its tool calls
 ```
 
-## `babu resume`
+## `premura resume`
 
 ```text
-usage: babu resume [-h] [--config CONFIG] [--env-file ENV_FILE] [--approve]
-                   [--input INPUT]
-                   run_id
+usage: premura resume [-h] [--config CONFIG] [--env-file ENV_FILE] [--approve]
+                      [--input INPUT]
+                      run_id
 
 Continue a run that was interrupted or that waits for you.
 
@@ -154,18 +154,18 @@ positional arguments:
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
   --approve            approve the saved operation
   --input INPUT        answer for a run that waits for input
 ```
 
-## `babu cancel`
+## `premura cancel`
 
 ```text
-usage: babu cancel [-h] [--config CONFIG] [--env-file ENV_FILE] run_id
+usage: premura cancel [-h] [--config CONFIG] [--env-file ENV_FILE] run_id
 
 Cancel a run. Completed external actions stay.
 
@@ -175,8 +175,8 @@ positional arguments:
 options:
   -h, --help           show this help message and exit
   --config CONFIG      configuration file; default:
-                       $XDG_CONFIG_HOME/babu/config.toml, or
-                       ~/.config/babu/config.toml
+                       $XDG_CONFIG_HOME/premura/config.toml, or
+                       ~/.config/premura/config.toml
   --env-file ENV_FILE  file with the plugin credentials; default: agent.env
                        beside the default file
 ```

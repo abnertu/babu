@@ -5,17 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from babu.config import HarnessSettings
-from babu.harness.models import RunRequest, RunState, RunStatus
-from babu.harness.runner import RunRunner
-from babu.harness.store import Database, RunStore, SessionBusyError
-from babu.llm.client import LLMLimitReached
-from babu.llm.models import AssistantResponse, ToolCall
-from babu.schemas.common import StrictModel, ToolResult
-from babu.tools.base import RegisteredTool, ToolRisk
-from babu.tools.executor import ToolExecutor
-from babu.tools.policy import Policy
-from babu.tools.registry import ToolRegistry
+from premura.config import HarnessSettings
+from premura.harness.models import RunRequest, RunState, RunStatus
+from premura.harness.runner import RunRunner
+from premura.harness.store import Database, RunStore, SessionBusyError
+from premura.llm.client import LLMLimitReached
+from premura.llm.models import AssistantResponse, ToolCall
+from premura.schemas.common import StrictModel, ToolResult
+from premura.tools.base import RegisteredTool, ToolRisk
+from premura.tools.executor import ToolExecutor
+from premura.tools.policy import Policy
+from premura.tools.registry import ToolRegistry
 
 
 class Args(StrictModel):
@@ -320,7 +320,7 @@ async def test_expired_approval_cannot_execute_and_receipts_are_owner_scoped(dat
 async def test_approval_that_expires_before_its_operation_starts_cancels_the_run(database, monkeypatch, approved_before_the_stop):
     executed = []
     clock = SimpleNamespace(time=lambda: clock.now, monotonic=time.monotonic, now=time.time())
-    monkeypatch.setattr("babu.harness.runner.time", clock)
+    monkeypatch.setattr("premura.harness.runner.time", clock)
 
     async def handler(args, context):
         executed.append(args.title)
@@ -407,7 +407,7 @@ async def test_cancellation_does_not_replace_concurrent_completion(database):
 def test_calendar_names_monday_based_weeks_on_sunday():
     from datetime import datetime
 
-    from babu.harness.prompt import calendar
+    from premura.harness.prompt import calendar
 
     text = calendar(datetime(2026, 10, 25, 23, 30))
     assert "Today: 2026-10-25 (Sunday)" in text
@@ -417,7 +417,7 @@ def test_calendar_names_monday_based_weeks_on_sunday():
 
 @pytest.mark.asyncio
 async def test_empty_final_reply_is_requested_once_within_budget(database):
-    from babu.harness.prompt import MISSING_REPLY
+    from premura.harness.prompt import MISSING_REPLY
 
     async def handler(args, context):
         return ToolResult.ok({"task_id": "external-task"})

@@ -1,7 +1,7 @@
 [project]
-name = "babu"
+name = "premura"
 version = "0.3.0"
-description = "A durable agent harness with CLI, Discord, and Notion plugins."
+description = "Self-hosted personal agent. It saves each run, continues an interrupted run, and stops for your approval. With a local CLI and optional Discord and Notion plugins."
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.scripts]
-babu = "babu.main:main"
+premura = "premura.main:main"
 
 [tool.ruff]
 line-length = 130
@@ -58,7 +58,7 @@ files = ["src", "scripts/generate_reference.py"]
 # One sentence stays on one line.
 disable = ["MD013"]
 # This file is model input: its layout is part of the prompt.
-exclude = ["src/babu/harness/default_preferences.md"]
+exclude = ["src/premura/harness/default_preferences.md"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

@@ -10,9 +10,9 @@ from typing import get_args
 import pytest
 from pydantic import BaseModel
 
-from babu.harness.models import RunRequest, RunState, RunStatus
-from babu.harness.store import SCHEMA_VERSION, Database, RunStore, SchemaError, SessionBusyError
-from babu.schemas.common import ToolResult
+from premura.harness.models import RunRequest, RunState, RunStatus
+from premura.harness.store import SCHEMA_VERSION, Database, RunStore, SchemaError, SessionBusyError
+from premura.schemas.common import ToolResult
 
 SCHEMA_DIGEST = "cf799a05862842d1"
 
