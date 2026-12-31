@@ -1,10 +1,12 @@
 # AGENTS Instructions
 
+Premura is a self-hosted personal agent. It runs from the CLI or as a systemd service, and its tools write to the real Notion data of its users.
+
 ## Secrets
 
 - Never read or print tokens, environment files or database contents.
 - Keep them out of Git, command arguments, logs and error messages.
-- Use synthetic values in tests and fixtures.
+- Use fake values in tests and fixtures.
 
 ## Git
 
@@ -30,14 +32,12 @@
 ## Validation
 
 - Load the `code-quality` skill before you change code.
-- Run these commands before handoff, including documentation changes. `nix flake check` runs the tests, each formatter, each linter, the link check and the stale check of the reference:
+- Run these commands before handoff, including documentation changes. `nix flake check` builds the package and runs the tests, each formatter, each linter, the link check and the stale check of the reference:
 
   ```bash
   nix fmt
   nix develop -c python scripts/generate_reference.py
-  nix develop -c pytest -q
   nix flake check --show-trace --print-build-logs
-  nix build --no-link --show-trace --print-build-logs .#premura
   git diff --check
   ```
 
@@ -73,11 +73,17 @@
 ## Docs
 
 - Keep each doc concise and plain. Each sentence must carry information.
-- Write only standing rules in `AGENTS.md`. A standing rule changes how an agent does later, unrelated tasks.
+- Write only general rules in `AGENTS.md`. A general rule changes how an agent does later, unrelated tasks.
 - Record a fact about one place or one failure at its source: a code comment, a test, a commit body, an ADR or an issue.
 - Generate a reference for options, commands and an API from the code. Write Markdown by hand only for content that no declaration holds. A hand-copied table goes stale.
 - Give the reason of a rule in the same list item, when an agent cannot derive it. The reason decides the cases that the rule does not name.
-- Write English docs in US English, to the [ASD-STE100](https://www.asd-ste100.org/) writing rules:
+- Start a section of rules with a lead paragraph only when its rules share one reason or one principle. State it in one to three descriptions.
+- Write no instruction in a lead. Write each rule as a list item, one rule for each item.
+- A lead must decide a case that no item names. Delete a lead for which you can name no such case.
+- State only what a reader can check in the code, a test, a measurement or a source. Describe a planned feature as planned.
+- Leave out praise words, such as `powerful` or `seamless`. Use `all`, `each` and `never` in a claim only when the code enforces it.
+- Use the word that a developer with English as a second language knows. Explain a term of the project once, at its first use.
+- Write English docs in US English. Follow these rules of [ASD-STE100](https://www.asd-ste100.org/), but not its dictionary:
   - Give one instruction in each sentence.
   - Write instructions in the imperative and in the active voice.
   - Use one word for one meaning, and one meaning for one word.
@@ -102,14 +108,16 @@
 
 ## Safety boundaries
 
+The model chooses each tool and its arguments, and it reads text that other people can write. So the code decides what a call can reach. A sentence in a prompt is no limit.
+
 - Keep Discord guild, channel, and user authorization enforced by `MessageAuthorizer`.
 - Add capabilities through the explicit tool registry.
 - Validate arguments with Pydantic schemas.
 - Do not add arbitrary shell, filesystem, HTTP, or Notion capabilities to the LLM.
-- Preserve production configuration and runtime data, including deployments at `/etc/premura` and `/var/lib/premura`.
 
 ## Deployment
 
 - `nix/module.nix` declares the service, and `nix/adapter.py` writes its unit and `config.toml`.
 - Keep the settings of a machine and its tokens outside this repository.
+- Preserve production configuration and runtime data, including deployments at `/etc/premura` and `/var/lib/premura`.
 - Read [deployment](docs/deployment.md) before changing the module or the adapter.
