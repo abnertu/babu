@@ -1,6 +1,6 @@
 from typing import Any
 
-from babu.harness.models import RunState, RunStatus
+from babu.harness.models import UNFINISHED_STATUSES, RunState, RunStatus
 
 
 class MessageAuthorizer:
@@ -18,6 +18,9 @@ class MessageAuthorizer:
 
 
 def render_run(state: RunState) -> str:
+    if state.status in UNFINISHED_STATUSES:
+        return f"The run is {state.status}. If the service restarted, use `!babu resume {state.id}`.\nRun: {state.id}"
+
     content = state.content or "Completed."
     if state.status == RunStatus.COMPLETED:
         return content
@@ -29,6 +32,7 @@ def render_run(state: RunState) -> str:
         RunStatus.PARTIAL: "Partially completed; inspect the tool results.",
         RunStatus.CANCELLED: "Cancelled.",
         RunStatus.EXHAUSTED: "Execution limit reached.",
-    }.get(state.status, "Failed.")
+        RunStatus.FAILED: "Failed.",
+    }[state.status]
 
     return f"{prefix}\nRun: {state.id}\n\n{content}"

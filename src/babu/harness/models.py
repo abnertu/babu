@@ -24,6 +24,9 @@ class RunStatus(StrEnum):
 
 TERMINAL_STATUSES = {RunStatus.COMPLETED, RunStatus.PARTIAL, RunStatus.FAILED, RunStatus.EXHAUSTED, RunStatus.CANCELLED}
 
+# A stop can leave a run in one of these states.
+UNFINISHED_STATUSES = {RunStatus.QUEUED, RunStatus.RUNNING}
+
 
 class RunRequest(StrictModel):
     principal_id: str = Field(min_length=1, max_length=128)

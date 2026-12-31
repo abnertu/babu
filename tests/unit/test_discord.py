@@ -10,7 +10,7 @@ from babu.harness.models import RunEvent, RunRequest, RunState, RunStatus
 from babu.plugins.discord import bot
 from babu.plugins.discord.bot import DiscordPlugin
 from babu.plugins.discord.config import DiscordSettings
-from babu.plugins.discord.handler import MessageAuthorizer
+from babu.plugins.discord.handler import MessageAuthorizer, render_run
 
 LOADING = PartialEmoji(name="babu_loading", id=1, animated=True)
 
@@ -38,6 +38,22 @@ def test_authorizer_checks_all_discord_dimensions():
     assert not auth.allows(message(guild=9))
     assert not auth.allows(message(guild=None))
     assert not auth.allows(message(bot=True))
+
+
+@pytest.mark.parametrize("status", RunStatus)
+def test_rendered_run_names_its_status(status):
+    request = RunRequest(principal_id="discord:1", session_id="3:2", source="discord", event_id="1", content="hello")
+    text = render_run(RunState(id="run", request=request, status=status, content="Reply")).lower()
+    words = {
+        RunStatus.AWAITING_APPROVAL: "approval required",
+        RunStatus.AWAITING_INPUT: "input required",
+        RunStatus.OUTCOME_UNKNOWN: "outcome is unknown",
+        RunStatus.PARTIAL: "partially completed",
+        RunStatus.EXHAUSTED: "limit reached",
+        RunStatus.COMPLETED: "reply",
+    }
+    assert words.get(status, status.value) in text
+    assert ("failed" in text) == (status == RunStatus.FAILED)
 
 
 @pytest.mark.asyncio
