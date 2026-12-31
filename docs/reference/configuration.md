@@ -1,4 +1,4 @@
-<!-- Generated from the code by `uv run python scripts/generate_reference.py`. Do not edit. -->
+<!-- Generated from the code by `nix develop -c python scripts/generate_reference.py`. Do not edit. -->
 
 # Configuration reference
 

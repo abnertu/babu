@@ -17,13 +17,12 @@ A self-hosted personal agent harness with durable runs, approvals, a local CLI, 
 
 Requirements:
 
-- Python 3.13 or later, and [uv](https://docs.astral.sh/uv/);
+- [Nix](https://nixos.org/) with flakes, on `x86_64-linux`;
 - an OpenAI-compatible chat endpoint, such as llama-swap, with a model that supports tool calls.
 
 ```bash
 git clone https://github.com/abnertu/babu.git babu
 cd babu
-uv sync --locked
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/babu"
 cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/babu/config.toml"
 ```
@@ -31,23 +30,23 @@ cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/babu/config.toml"
 Set `base_url` and `model` in the `[llm]` section of the configuration. Babu needs a model name that the server offers.
 The example disables both plugins, so local chat needs no Discord or Notion credentials.
 
-With Nix, the flake builds Babu and its locked dependencies for `x86_64-linux`:
+Open a shell that has the command `babu`. The flake builds Babu with the Python packages of nixpkgs:
 
 ```bash
-nix build .#babu
-./result/bin/babu --version
+nix shell .#babu
+babu --version
 ```
 
-The commands below use `uv run babu`. With the Nix build, use `./result/bin/babu` instead.
+The commands below run in this shell.
 
 ## Usage
 
 Check the configuration, then send one message:
 
 ```bash
-uv run babu check-config
-uv run babu check-runtime
-uv run babu chat 'Hello' --session personal
+babu check-config
+babu check-runtime
+babu chat 'Hello' --session personal
 ```
 
 `chat` calls the model and can execute enabled tools. It prints the run ID, the status and the reply.
@@ -55,10 +54,10 @@ uv run babu chat 'Hello' --session personal
 Inspect your runs:
 
 ```bash
-uv run babu runs
-uv run babu show RUN_ID
-uv run babu show RUN_ID --events
-uv run babu show RUN_ID --receipts
+babu runs
+babu show RUN_ID
+babu show RUN_ID --events
+babu show RUN_ID --receipts
 ```
 
 The [command reference](docs/reference/cli.md) lists each command and its options.
@@ -66,10 +65,10 @@ The [command reference](docs/reference/cli.md) lists each command and its option
 Continue or stop a run:
 
 ```bash
-uv run babu resume RUN_ID
-uv run babu resume RUN_ID --input 'Use the cash account'
-uv run babu resume RUN_ID --approve
-uv run babu cancel RUN_ID
+babu resume RUN_ID
+babu resume RUN_ID --input 'Use the cash account'
+babu resume RUN_ID --approve
+babu cancel RUN_ID
 ```
 
 | Status | Meaning | Next step |
@@ -139,7 +138,7 @@ A disabled plugin needs no credentials.
 6. Start the bot:
 
 ```bash
-uv run babu run
+babu run
 ```
 
 An ordinary message from an allowed user in that channel starts a run.

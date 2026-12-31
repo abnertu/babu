@@ -3,7 +3,7 @@
 import re
 from typing import Literal
 
-import opencc  # type: ignore[import-untyped]
+import opencc
 
 Conversion = Literal["s2t", "s2tw", "s2hk"]
 

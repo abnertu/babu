@@ -20,7 +20,7 @@ from babu.plugins.notion.plugin import NotionPlugin
 from babu.tools.registry import ToolRegistry
 
 OUTPUT = Path(__file__).parent.parent / "docs/reference"
-COMMAND = "uv run python scripts/generate_reference.py"
+COMMAND = "nix develop -c python scripts/generate_reference.py"
 HEADER = f"<!-- Generated from the code by `{COMMAND}`. Do not edit. -->\n\n"
 LIMITS = {
     "exclusiveMinimum": "more than",

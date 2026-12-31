@@ -34,8 +34,8 @@
 
   ```bash
   nix fmt
-  uv run python scripts/generate_reference.py
-  uv run pytest -q
+  nix develop -c python scripts/generate_reference.py
+  nix develop -c pytest -q
   nix flake check --show-trace --print-build-logs
   nix build --no-link --show-trace --print-build-logs .#babu
   git diff --check
