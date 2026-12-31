@@ -7,11 +7,11 @@ Self-hosted personal agent. It saves each run, continues an interrupted run, and
 
 ## What it does
 
-- Runs a tool-calling loop against an OpenAI-compatible model endpoint on one host.
+- Sends your message to one OpenAI-compatible model endpoint and runs the tools that the model calls.
 - Saves each run in SQLite, so an interrupted run continues without a repeat of its completed tool calls.
 - Lets the model call only registered tools, with arguments that Pydantic validates.
 - Stops a run for an approval, for missing input, or when the result of an external write is unknown.
-- Takes requests from the local CLI and from one authorized Discord channel. The Notion plugin adds task and finance tools.
+- Takes requests from the local CLI, and from the users that you allow in one Discord channel. The Notion plugin adds task and finance tools.
 
 ## Install
 
@@ -106,11 +106,11 @@ The context of the model server must hold `harness.max_context_chars` and `llm.m
 `runs`, `show` and `cancel` need no model connection and no plugin credentials.
 
 One session belongs to one authenticated principal and one session ID.
-A new run receives the recent completed turns of its session as history.
+A new run receives the recent turns of its session that ended with a reply as history.
 By default, the history holds 10 turns from the last two hours. A long history drops its oldest turns.
 An older turn leaves the history, but its run record stays in SQLite.
 
-The bundled [response preferences](src/premura/harness/default_preferences.md) require replies in Taiwanese Traditional Chinese.
+The bundled [response preferences](src/premura/harness/default_preferences.md) tell the model to reply in Taiwanese Traditional Chinese.
 `harness.instructions_path` replaces them with a UTF-8 file that Premura reads at startup.
 `harness.output_conversion` converts each reply sentence that contains Simplified-only characters to Traditional Chinese.
 Other sentences stay unchanged.
@@ -119,9 +119,7 @@ Other sentences stay unchanged.
 
 Plugins are trusted Python code that ships with Premura. The configuration enables each plugin explicitly.
 The model can call only registered tools, and Pydantic validates the arguments of each call.
-The host controls policy, approval, limits and execution receipts.
-Tool definitions show nested arguments and finite choices to simple model templates.
-In a tool definition, omission is the empty value of an optional argument.
+Premura, not the plugin, asks for the approval, applies the limits and saves the result of each call.
 
 Store each token in the process environment or in the optional `agent.env`.
 Set the permissions of `agent.env` to `600`.
@@ -141,7 +139,7 @@ A disabled plugin needs no credentials.
 premura run
 ```
 
-An ordinary message from an allowed user in that channel starts a run.
+A message from an allowed user in that channel starts a run, unless it starts with `!premura`.
 While the model runs, Premura shows a loading animation. The reply replaces it.
 Premura adds the emoji `premura_loading` to its Discord application at the first start.
 
@@ -151,7 +149,8 @@ At a SIGTERM, Premura interrupts the runs in work and ends. The next start does 
 - It names each other interrupted run of an allowed user in the channel, so that you can resume it.
 - It sends each result that the channel did not get. The first line says that the message can be a repeat.
 
-A start tries to continue a run only one time, so a run that breaks the service cannot do it again.
+A start tries to continue a run only one time. So a run that breaks the service does not break the next start.
+A run that another version of Premura started, or that had other Notion settings, ends as `failed` instead.
 
 Messages that start with `!premura` control your own runs. The [Discord command reference](docs/reference/discord.md) lists them.
 

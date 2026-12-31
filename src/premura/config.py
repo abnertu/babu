@@ -56,7 +56,7 @@ class HarnessSettings(StrictModel):
             gt=0,
             le=1000000,
             description="Size limit of one model request: messages, reasoning and tool definitions. "
-            "Session history can fill half of it. Chinese text needs about 0.65 tokens per character.",
+            "Session history can fill half of it. The context of the server must hold it and `llm.max_tokens`.",
         ),
     ] = 48000
     max_tool_result_bytes: Annotated[

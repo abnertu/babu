@@ -17,7 +17,7 @@ A kind of table shows its settings at its first appearance. The later ones have 
 | `harness.max_model_calls` | integer, more than 0, at most 100 | `6` | Model calls of one run. |
 | `harness.max_tool_calls` | integer, more than 0, at most 100 | `10` | Tool calls of one run. |
 | `harness.max_input_chars` | integer, more than 0, at most 1000000 | `16000` | Size limit of one user message. |
-| `harness.max_context_chars` | integer, more than 0, at most 1000000 | `48000` | Size limit of one model request: messages, reasoning and tool definitions. Session history can fill half of it. Chinese text needs about 0.65 tokens per character. |
+| `harness.max_context_chars` | integer, more than 0, at most 1000000 | `48000` | Size limit of one model request: messages, reasoning and tool definitions. Session history can fill half of it. The context of the server must hold it and `llm.max_tokens`. |
 | `harness.max_tool_result_bytes` | integer, more than 256, at most 1000000 | `32768` | Size limit of a tool result for the model. The receipt keeps all of it. |
 | `harness.run_timeout_seconds` | number, more than 0, at most 3600 | `900` | Execution time of one run. Time that a run waits for you does not count. |
 | `harness.tool_timeout_seconds` | number, more than 0, at most 600 | `30` | Execution time of one tool call. |

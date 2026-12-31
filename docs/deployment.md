@@ -98,6 +98,7 @@ Before it changes the machine, a deployment makes these checks. If one fails, th
 - `premura check-runtime` accepts the tokens and the schema number of the database.
 
 A changed setting or a new version restarts the service. The service then continues interrupted runs, as [harness execution](harness.md) describes.
+A run that another version of Premura started, or that had other Notion settings, ends as `failed` instead.
 
 After a failure, systemd starts the service again. The delay grows from 5 seconds to 5 minutes.
 After 30 starts in 6 hours, systemd stops trying. The next deployment starts the service again.
