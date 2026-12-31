@@ -1,9 +1,18 @@
+<!-- Markdown has no centered block and no image width. -->
+<!-- rumdl-disable MD033 MD041 -->
+<div align="center">
+
+<img src="docs/assets/mascot.svg" width="120" alt="The mascot of Premura, an animal in the form of a speech bubble">
+
 # Premura
 
 Self-hosted personal agent. It saves each run, continues an interrupted run, and stops for your approval. With a local CLI and optional Discord and Notion plugins.
 
 [![Validate](https://github.com/abnertu/premura/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/premura/actions/workflows/validate.yml?query=branch%3Amain)
 [![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fabnertu%2Fpremura%2Fmain%2Fpyproject.toml&query=%24.project%5B%22requires-python%22%5D&label=Python&logo=python&logoColor=white&color=3776AB)](https://www.python.org/)
+
+</div>
+<!-- rumdl-enable MD033 MD041 -->
 
 ## What it does
 
