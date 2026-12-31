@@ -1,5 +1,7 @@
 import asyncio
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -311,6 +313,38 @@ async def test_expired_approval_cannot_execute_and_receipts_are_owner_scoped(dat
     assert executed == []
     with pytest.raises(ValueError, match="not found"):
         await harness.store.receipts(state.id, "local:2")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approved_before_the_stop", [True, False])
+async def test_approval_that_expires_before_its_operation_starts_cancels_the_run(database, monkeypatch, approved_before_the_stop):
+    executed = []
+    clock = SimpleNamespace(time=lambda: clock.now, monotonic=time.monotonic, now=time.time())
+    monkeypatch.setattr("babu.harness.runner.time", clock)
+
+    async def handler(args, context):
+        executed.append(args.title)
+        return ToolResult.ok()
+
+    class StopBeforeTheOperation(RunStore):
+        async def begin_execution(self, *args):
+            raise asyncio.CancelledError
+
+    responses = [call(), AssistantResponse(content="Done")]
+    harness = runner(database, ScriptedLLM(responses), handler, ToolRisk.DESTRUCTIVE, store=StopBeforeTheOperation(database))
+    state = await harness.start(request())
+    if approved_before_the_stop:
+        with pytest.raises(asyncio.CancelledError):
+            await harness.resume(state.id, "local:1", approved=True)
+
+    clock.now += harness.settings.approval_ttl_seconds + 1
+    later = runner(database, ScriptedLLM(responses[1:]), handler, ToolRisk.DESTRUCTIVE)
+    result = await later.resume(state.id, "local:1", approved=None if approved_before_the_stop else True)
+    saved = await later.store.get(state.id, "local:1")
+    assert executed == []
+    assert result.status == saved.status == RunStatus.CANCELLED
+    assert "approval expired" in result.content
+    assert saved.content == result.content
 
 
 @pytest.mark.asyncio

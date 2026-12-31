@@ -158,9 +158,12 @@ class RunStore:
     @staticmethod
     def _state(row: sqlite3.Row) -> RunState:
         state = RunState.model_validate_json(row["state_json"])
-        state.status = RunStatus(row["status"])
-        if state.status == RunStatus.CANCELLED:
+        status = RunStatus(row["status"])
+        # `cancel` changes only the column. A run that the runner cancelled keeps its reason.
+        if status == RunStatus.CANCELLED != state.status:
             state.content = CANCELLED
+
+        state.status = status
 
         return state
 

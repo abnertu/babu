@@ -171,20 +171,13 @@ class RunRunner:
                     if approved is None:
                         raise ValueError("Approval decision required")
 
-                    if not approved or time.time() > (state.approval_expires_at or 0):
+                    if not approved:
                         return await self.cancel(run_id, principal_id)
 
-                    operation = f"{state.id}:{state.tool_calls}"
-                    state.approved_operations.append(operation)
-                    await self._emit(state, "ApprovalGranted", sink, operation_id=operation)
-                elif state.status == RunStatus.AWAITING_INPUT:
-                    if not content or len(content) > self.settings.max_input_chars:
-                        raise ValueError("A clarification within the input size limit is required")
+                    if self._approval_expired(state):
+                        return await self._expire(state, sink)
 
-                    state.messages.append(Message(role="user", content=content))
-                elif approved is not None or content is not None:
-                    raise ValueError("Run is not waiting for this input")
-
+                await self._accept(state, approved, content, sink)
                 state.status = RunStatus.RUNNING
                 await self.store.save(state)
                 await self._emit(state, "RunResumed", sink)
@@ -194,6 +187,20 @@ class RunRunner:
                 return await self.store.get(run_id, principal_id)
             finally:
                 await self.store.release(owner)
+
+    async def _accept(self, state: RunState, approved: bool | None, content: str | None, sink: EventSink | None) -> None:
+        """Add the decision or the answer of the owner to a run that waits for it."""
+        if state.status == RunStatus.AWAITING_APPROVAL:
+            operation = f"{state.id}:{state.tool_calls}"
+            state.approved_operations.append(operation)
+            await self._emit(state, "ApprovalGranted", sink, operation_id=operation)
+        elif state.status == RunStatus.AWAITING_INPUT:
+            if not content or len(content) > self.settings.max_input_chars:
+                raise ValueError("A clarification within the input size limit is required")
+
+            state.messages.append(Message(role="user", content=content))
+        elif approved is not None or content is not None:
+            raise ValueError("Run is not waiting for this input")
 
     async def cancel(self, run_id: str, principal_id: str) -> RunState:
         state = await self.store.cancel(run_id, principal_id)
@@ -403,6 +410,11 @@ class RunRunner:
                 await self._request_approval(state, call, operation, sink)
                 return None
 
+            # A stop can separate the approval from its operation.
+            if operation in state.approved_operations and self._approval_expired(state):
+                await self._expire(state, sink)
+                return None
+
             result = await self._execute(state, call, operation, writes, sink)
 
         if result.outcome_unknown:
@@ -435,6 +447,18 @@ class RunRunner:
         state.approval_expires_at = time.time() + self.settings.approval_ttl_seconds
         await self.store.save(state)
         await self._emit(state, "ApprovalRequested", sink, operation_id=operation, tool=call.name, arguments=call.arguments)
+
+    @staticmethod
+    def _approval_expired(state: RunState) -> bool:
+        return time.time() > (state.approval_expires_at or 0)
+
+    async def _expire(self, state: RunState, sink: EventSink | None) -> RunState:
+        return await self._finish(
+            state,
+            RunStatus.CANCELLED,
+            "The approval expired before the operation started. Completed actions are preserved.",
+            sink,
+        )
 
     async def _execute(self, state: RunState, call: ToolCall, operation: str, writes: bool, sink: EventSink | None) -> ToolResult:
         await self.store.begin_execution(operation, state.id, call.name, call.arguments, writes)
