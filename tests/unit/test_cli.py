@@ -2,10 +2,12 @@ import asyncio
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
@@ -151,6 +153,43 @@ def test_cli_resume_passes_the_answer_and_the_approval(cli):
 
     cli("resume", pending, "--approve")
     assert json.loads(cli("show", pending))["approved_operations"] == [f"{pending}:0"]
+
+
+@pytest.mark.parametrize("command", [["check-runtime"], ["runs"], ["run"]])
+def test_cli_refuses_a_database_of_another_schema(cli, tmp_path, capsys, command):
+    path = tmp_path / "state/babu/babu.db"
+    saved_run(cli.config, RunStatus.COMPLETED)
+    assert "valid" in cli("check-runtime")
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA user_version=99")
+
+    before = path.read_bytes()
+    with pytest.raises(SystemExit) as stopped:
+        cli(*command)
+
+    error = capsys.readouterr().err
+    assert stopped.value.code != 0
+    assert all(part in error for part in (str(path), "99", "1"))
+    assert path.read_bytes() == before
+
+
+def test_cli_run_takes_the_session_of_a_killed_process(cli, monkeypatch):
+    async def leave_lease():
+        async with open_store(ApplicationConfig.from_toml(cli.config)) as store:
+            await store.acquire(request("hello", "default").principal_id, "default", 960)
+
+    asyncio.run(leave_lease())
+    with pytest.raises(SystemExit):
+        cli("chat", "hello")
+
+    states = []
+
+    async def serve(config, env_file, harness):
+        states.append(await harness.start(request("hello", "default")))
+
+    monkeypatch.setattr("babu.main._serve_discord", serve)
+    cli("run")
+    assert [state.request.session_id for state in states] == ["default"]
 
 
 def test_cli_run_starts_only_an_enabled_discord_plugin(cli, monkeypatch, tmp_path, capsys):

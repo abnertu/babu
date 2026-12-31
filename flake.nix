@@ -41,14 +41,12 @@
 
       # The build compares this list with the dependencies in pyproject.toml.
       dependencies = [
-        python.pkgs.aiosqlite
         # Voice support adds FFmpeg, and Babu only handles text.
         (python.pkgs.discordpy.override { withVoice = false; })
         python.pkgs.httpx
         python.pkgs.opencc
         python.pkgs.pydantic
         python.pkgs.pydantic-settings
-        python.pkgs.sqlalchemy
       ];
 
       babu = python.pkgs.buildPythonPackage {

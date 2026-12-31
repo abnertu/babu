@@ -4,25 +4,28 @@ from pathlib import Path
 
 from babu.config import ApplicationConfig
 from babu.harness.runner import RunRunner
-from babu.harness.store import RunStore
+from babu.harness.store import Database, RunStore
 from babu.llm.client import LLMClient
 from babu.plugins.loader import PluginConfiguration
 from babu.plugins.notion.client import NotionClient
 from babu.plugins.notion.config import NotionSecrets
 from babu.plugins.notion.plugin import NotionPlugin
-from babu.storage.db import Database
 from babu.tools.executor import ToolExecutor
 from babu.tools.policy import Policy
 from babu.tools.registry import ToolRegistry
 
 
+def database_path(config: ApplicationConfig) -> Path:
+    return config.harness.state_dir / "babu.db"
+
+
 @asynccontextmanager
 async def open_store(config: ApplicationConfig) -> AsyncIterator[RunStore]:
-    directory = config.harness.state_dir
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    database = Database(f"sqlite+aiosqlite:///{directory / 'babu.db'}")
+    path = database_path(config)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    database = Database(path)
     try:
-        await database.create_schema()
+        await database.open()
         yield RunStore(database)
     finally:
         await database.close()

@@ -83,7 +83,7 @@ An approval request expires after 10 minutes by default, and a late approval can
 The bundled Notion tools run without approval. Only a tool that is registered as sensitive or destructive waits for approval.
 A completed write stays completed when its run is cancelled or reaches a limit.
 A repeated delivery of the same source event returns the saved run.
-After a crash, `resume` works when the session lease has expired: the run timeout plus 60 seconds.
+After a crash of a CLI command, `resume` works when the session lease has expired: the run timeout plus 60 seconds.
 
 ## Configuration
 
@@ -175,6 +175,9 @@ The host owns deployment and mutable files.
 A user service can use the XDG paths above, and Home Manager can generate the configuration without secrets.
 Load secrets at runtime. Keep the SQLite state in writable storage.
 Babu does not migrate the configuration or the state of an earlier version.
+The database has a schema number. Each command that needs another number stops and leaves the file unchanged.
+Move that file away to start with an empty database.
+`check-runtime` makes the same comparison, so run it before you restart the service with a new version.
 
 ## Documentation
 

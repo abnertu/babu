@@ -3,15 +3,14 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
 from pathlib import Path
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from babu import __version__
-from babu.bootstrap import open_harness, open_store
+from babu.bootstrap import database_path, open_harness, open_store
 from babu.config import ApplicationConfig, config_directory, default_config_path
 from babu.harness.runner import RunRunner
-from babu.harness.store import RunStore, SessionBusyError
+from babu.harness.store import RunStore, SessionBusyError, check_schema
 from babu.plugins.cli import principal_id, progress, request
 from babu.plugins.loader import PluginConfiguration
 
@@ -19,7 +18,8 @@ COMMANDS = {
     "run": "Start the Discord transport.",
     "chat": "Send one message. The model can execute the enabled tools.",
     "check-config": "Validate the configuration. It contacts no service.",
-    "check-runtime": "Validate the configuration and the credentials of the enabled plugins. It contacts no service.",
+    "check-runtime": "Validate the configuration, the credentials of the enabled plugins and the schema of the database. "
+    "It contacts no service.",
     "runs": "List the ID, the status and the session of your 20 most recent runs.",
     "show": "Print the saved state of a run.",
     "resume": "Continue a run that was interrupted or that waits for you.",
@@ -110,7 +110,10 @@ async def execute(args: argparse.Namespace, config: ApplicationConfig, env_file:
 
     async with open_harness(config, env_file) as harness:
         if args.command == "run":
+            # One service serves the database, so each lease is of a dead process.
+            await harness.store.clear_leases()
             await _serve_discord(config, env_file, harness)
+
             return
 
         if args.command == "chat":
@@ -142,12 +145,13 @@ def main() -> None:
 
         if args.command == "check-runtime":
             plugins.check_secrets(env_file)
+            check_schema(database_path(config))
             print("Babu runtime configuration is valid")
 
             return
 
         asyncio.run(execute(args, config, env_file))
-    except SQLAlchemyError:
+    except sqlite3.Error:
         argument_parser.error("Cannot access the Babu state database")
     except (ValueError, OSError, SessionBusyError) as exc:
         # Pydantic errors hide input values; environment-file contents and tokens are never logged.

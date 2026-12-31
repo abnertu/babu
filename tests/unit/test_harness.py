@@ -6,11 +6,10 @@ import pytest
 from babu.config import HarnessSettings
 from babu.harness.models import RunRequest, RunState, RunStatus
 from babu.harness.runner import RunRunner
-from babu.harness.store import RunStore, SessionBusyError
+from babu.harness.store import Database, RunStore, SessionBusyError
 from babu.llm.client import LLMLimitReached
 from babu.llm.models import AssistantResponse, ToolCall
 from babu.schemas.common import StrictModel, ToolResult
-from babu.storage.db import Database
 from babu.tools.base import RegisteredTool, ToolRisk
 from babu.tools.executor import ToolExecutor
 from babu.tools.policy import Policy
@@ -41,8 +40,8 @@ def request(event="event-1", principal="local:1", content="Create a task"):
 
 @pytest.fixture
 async def database(tmp_path):
-    db = Database(f"sqlite+aiosqlite:///{tmp_path / 'state.db'}")
-    await db.create_schema()
+    db = Database(tmp_path / "state.db")
+    await db.open()
     yield db
     await db.close()
 
@@ -75,7 +74,8 @@ async def test_successful_receipt_survives_restart_and_duplicate_delivery(databa
         await first.start(request())
 
     # Reopen SQLite and reconstruct the runner, keeping no runtime checkpoint in memory.
-    reopened = Database(str(database.engine.url))
+    reopened = Database(database.path)
+    await reopened.open()
     try:
         restored = runner(reopened, llm, handler)
         result = await restored.start(request())

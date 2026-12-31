@@ -15,7 +15,13 @@ It retains separate `reasoning_content` for subsequent tool turns. The context c
 
 After an interruption, completed receipts are reused without repeating the corresponding action. An interrupted read can be retried. An interrupted write without a completed receipt stops as `outcome_unknown`; SQLite cannot atomically commit a remote Notion write. The optional Notion `properties.external_id` mapping records the operation ID for manual investigation. Babu does not automatically reconcile uncertain Notion writes or promise exactly-once remote execution.
 
-Same-process requests for one session are serialized. Cross-process session leases reject competing execution. A crashed process's lease expires after the configured run timeout plus 60 seconds; resume after expiry. Each active execution has a deadline shorter than its lease. No background worker automatically resumes runs at startup: use `resume`, or redeliver the original source event.
+Same-process requests for one session are serialized. Cross-process session leases reject competing execution. The lease of a crashed CLI command expires after the configured run timeout plus 60 seconds; resume after expiry. `babu run` clears all leases at its start, because one service serves the database. Each active execution has a deadline shorter than its lease. No background worker automatically resumes runs at startup: use `resume`, or redeliver the original source event.
+
+## Database
+
+One worker thread runs each SQLite statement, in the order of the calls. A statement ends when its caller is cancelled, so an old state never replaces a newer one, and no receipt is lost.
+
+`SCHEMA_VERSION` in `src/babu/harness/store.py` is the schema number of the file. Raise it with each change of a table, or of a field name or a field type of a stored model. The store converts nothing and refuses a file with another number.
 
 ## Session history
 
