@@ -9,7 +9,34 @@
       inherit (nixpkgs) lib;
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      python = pkgs.python313;
+
+      # The aiohttp of nixpkgs 26.05 lacks the fixes of 3.14.3 and 3.14.4 for a client: an out-of-bounds read in the
+      # response parser and WebSocket messages past the size limit. The new aiohttp needs the new yarl.
+      # Remove both overrides when nixpkgs has them.
+      python = pkgs.python313.override {
+        self = python;
+        packageOverrides = _final: previous: {
+          aiohttp = previous.aiohttp.overridePythonAttrs (old: rec {
+            version = "3.14.5";
+            src = old.src.override {
+              tag = "v${version}";
+              hash = "sha256-gSxqab8AYJ6PsMP1PYWUxQ8TJ9KtEehoekLD8ziBt+g=";
+            };
+            # Leave out the optional decoders. Brotli 1.2.0 has an out-of-bounds write.
+            dependencies = lib.subtractLists old.optional-dependencies.speedups old.dependencies;
+            # The test selection of nixpkgs is for its own version.
+            doCheck = false;
+          });
+          yarl = previous.yarl.overridePythonAttrs (old: rec {
+            version = "1.25.1";
+            src = old.src.override {
+              tag = "v${version}";
+              hash = "sha256-cQsVglP3OqaQW95OYPlbWCFTs5p6L5wOzx7QCIqqJ9U=";
+            };
+            doCheck = false;
+          });
+        };
+      };
       inherit (lib.importTOML ./pyproject.toml) project;
 
       # The build compares this list with the dependencies in pyproject.toml.
