@@ -182,7 +182,7 @@
             touch "$out"
           '';
 
-          # Evaluation alone does not show that the shell builds.
+          # The other checks do not show that the shell builds.
           development = self.devShells.${system}.default;
 
           quality =

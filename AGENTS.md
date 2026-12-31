@@ -94,12 +94,11 @@
 - Update `README.md` when public behavior, configuration, deployment, or validation commands change.
 - Keep implementation history outside repository documentation.
 - Declare each setting, command and tool with a description. `docs/reference/` comes from these declarations.
-- Treat a tool description as model input. Evaluate the model after you change one.
+- Treat a tool description as model input. Try the change with a model.
 - Read `docs/reference/configuration.md` before changing configuration or setup instructions.
 - Read `src/babu/harness/default_preferences.md` before changing response preferences or instruction loading.
 - Preserve that file as runtime model input.
 - Read [harness execution](docs/harness.md) before changing run recovery, tool execution, or plugin contracts.
-- Read [model evaluation](docs/evaluation.md) before changing synthetic fixtures or evaluation reports.
 
 ## Safety boundaries
 

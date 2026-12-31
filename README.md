@@ -170,12 +170,6 @@ Optional `[plugins.notion.users."discord:USER_ID"]` and `[plugins.notion.users."
 Each such table sets both `tasks` and `finance`. Other principals use the defaults.
 Notion routing does not authorize Discord users.
 
-## Model evaluation
-
-`uv run python -m babu.evaluation` runs isolated workflows against a loopback model endpoint that you name.
-The evaluator uses the real harness and the real Notion plugin, with mock HTTP, temporary SQLite and the bundled preferences.
-It never loads the application configuration or plugin credentials.
-
 ## Deployment
 
 The host owns deployment and mutable files.
@@ -190,7 +184,6 @@ Babu does not migrate the configuration or the state of an earlier version.
 | [config.example.toml](config.example.toml) | A small configuration to start from. |
 | [Reference](docs/reference/) | Each setting, command and tool, generated from the code. |
 | [Harness execution](docs/harness.md) | Run recovery, approvals, stopping, and the plugin contracts. |
-| [Model evaluation](docs/evaluation.md) | Case files, reports and the review rules of the evaluator. |
 
 ## License
 

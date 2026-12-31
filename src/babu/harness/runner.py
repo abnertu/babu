@@ -52,12 +52,9 @@ class RunRunner:
         store: RunStore,
         settings: HarnessSettings,
         preferences: str = "",
-        *,
-        calendar_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.llm, self.registry, self.executor, self.store = llm, registry, executor, store
         self.settings, self.preferences = settings, preferences
-        self._calendar_clock = calendar_clock
         self._converter = ScriptConverter(settings.output_conversion) if settings.output_conversion else None
         self._locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
@@ -89,7 +86,7 @@ class RunRunner:
                         return state
                 else:
                     state = RunState(id=uuid4().hex, request=request, toolset_id=self.registry.fingerprint())
-                    now = self._calendar_clock() if self._calendar_clock else datetime.now(ZoneInfo(self.settings.timezone))
+                    now = datetime.now(ZoneInfo(self.settings.timezone))
                     state.messages = [
                         Message(role="system", content=system_prompt(now, self.settings.timezone, self.preferences))
                     ]
