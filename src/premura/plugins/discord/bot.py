@@ -27,7 +27,9 @@ from .handler import PREFIX, MessageAuthorizer, is_cancel, render_run, run_comma
 logger = logging.getLogger(__name__)
 # An emoji file is a GIF, but Discord shows it as a small animation inside the text.
 LOADING_PATH = Path(__file__).resolve().parents[2] / "assets/loading.gif"
-LOADING_NAME = "premura_loading"
+# Discord keeps the image of an emoji that exists, so a new image needs a new name.
+LOADING_NAME = "premura_working"
+OLD_LOADING_NAME = "premura_loading"
 THINKING_WAIT_SECONDS = 10.0
 REPEAT = "Sent again after a restart. It can be a repeat."
 SEPARATE_NOTICES = 3
@@ -56,13 +58,25 @@ class DiscordPlugin(commands.Bot):
     async def setup_hook(self) -> None:
         # The emoji belongs to the application, so it needs no permission in the server.
         try:
-            found = [emoji for emoji in await self.fetch_application_emojis() if emoji.name == LOADING_NAME]
-            emoji = found[0] if found else await self.create_application_emoji(name=LOADING_NAME, image=LOADING_PATH.read_bytes())
+            existing = {emoji.name: emoji for emoji in await self.fetch_application_emojis()}
+            emoji = existing.get(LOADING_NAME) or await self.create_application_emoji(
+                name=LOADING_NAME, image=LOADING_PATH.read_bytes()
+            )
         except Exception:
             # Premura starts without the animation. The typing indicator still shows that it works.
             logger.warning("discord_loading_emoji_failed")
-        else:
-            self._loading = str(emoji)
+            return
+
+        self._loading = str(emoji)
+        old = existing.get(OLD_LOADING_NAME)
+        if old is None:
+            return
+
+        try:
+            await old.delete()
+        except Exception:
+            # The next start tries again.
+            logger.warning("discord_old_emoji_delete_failed")
 
     async def on_ready(self) -> None:
         # Discord sends this event again after each new session of the gateway.

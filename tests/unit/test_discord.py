@@ -12,7 +12,7 @@ from premura.plugins.discord.bot import DiscordPlugin
 from premura.plugins.discord.config import DiscordSettings
 from premura.plugins.discord.handler import MessageAuthorizer, render_run
 
-LOADING = PartialEmoji(name="premura_loading", id=1, animated=True)
+LOADING = PartialEmoji(name="premura_working", id=1, animated=True)
 
 
 def message(user=1, channel=2, guild=3, bot=False, content="hello"):
@@ -120,15 +120,46 @@ async def test_transport_passes_identity_and_renders_model_progress():
     await plugin.close()
 
 
+def stored_emoji(name, delete=None):
+    """Return an emoji of the application that records its deletion."""
+    return SimpleNamespace(name=name, delete=delete or AsyncMock())
+
+
 @pytest.mark.asyncio
-async def test_first_start_adds_the_loading_emoji():
-    other = PartialEmoji(name="other", id=2)
-    plugin = await ready_plugin(AsyncMock(), [other])
-    assert plugin.create_application_emoji.await_args.kwargs["name"] == LOADING.name
+@pytest.mark.parametrize("added", [False, True])
+async def test_start_replaces_the_old_loading_emoji(added):
+    old, other = stored_emoji("premura_loading"), stored_emoji("premura_loading_2")
+    plugin = await ready_plugin(AsyncMock(), [other, old, *([LOADING] if added else [])])
+    assert [call.kwargs["name"] for call in plugin.create_application_emoji.await_args_list] == [LOADING.name] * (not added)
+    old.delete.assert_awaited_once_with()
+    other.delete.assert_not_awaited()
     await plugin.close()
 
-    plugin = await ready_plugin(AsyncMock(), [other, LOADING])
-    plugin.create_application_emoji.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_old_loading_emoji_stays_when_the_new_one_fails():
+    old = stored_emoji("premura_loading")
+    plugin = discord_plugin(AsyncMock())
+    plugin.fetch_application_emojis = AsyncMock(return_value=[old])
+    plugin.create_application_emoji = AsyncMock(side_effect=OSError("unavailable"))
+    await plugin.setup_hook()
+    plugin.create_application_emoji.assert_awaited_once()
+    old.delete.assert_not_awaited()
+    await plugin.close()
+
+
+@pytest.mark.asyncio
+async def test_model_run_shows_the_new_emoji_after_a_failed_delete(caplog):
+    harness = AsyncMock()
+    harness.start.side_effect = model_run("ModelStarted")
+    msg = message()
+    msg.channel.send = AsyncMock(return_value=SimpleNamespace(edit=AsyncMock()))
+    old = stored_emoji("premura_loading", AsyncMock(side_effect=OSError("unavailable")))
+    plugin = await ready_plugin(harness, [old])
+    old.delete.assert_awaited_once_with()
+    assert [(record.levelname, record.message) for record in caplog.records] == [("WARNING", "discord_old_emoji_delete_failed")]
+    await deliver(plugin, msg)
+    msg.channel.send.assert_awaited_once_with(str(LOADING))
     await plugin.close()
 
 

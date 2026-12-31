@@ -149,8 +149,9 @@ premura run
 ```
 
 A message from an allowed user in that channel starts a run, unless it starts with `!premura`.
-While the model runs, Premura shows a loading animation. The reply replaces it.
-Premura adds the emoji `premura_loading` to its Discord application at the first start.
+While the model runs, Premura shows its mascot at work. The reply replaces it.
+Premura adds the emoji `premura_working` to its Discord application at the first start.
+It then deletes the emoji `premura_loading` of an earlier version.
 
 At a SIGTERM, Premura interrupts the runs in work and ends. The next start does this work one time:
 

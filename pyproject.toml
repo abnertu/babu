@@ -52,7 +52,11 @@ testpaths = ["tests"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-files = ["src", "scripts/generate_reference.py"]
+files = [
+  "src",
+  "scripts/draw_loading_emoji.py",
+  "scripts/generate_reference.py",
+]
 
 [tool.rumdl]
 # One sentence stays on one line.
