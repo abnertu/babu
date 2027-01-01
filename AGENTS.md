@@ -2,6 +2,11 @@
 
 Premura is a self-hosted personal agent. It runs from the CLI or as a systemd service, and its tools write to the real Notion data of its users.
 
+## Scope
+
+- Build only the parts that the user named. A part is a command, an option, a package, a tool or a guide.
+- Write each part that a review finding or your own idea asks for as a question to the user. Do not build it. A project otherwise grows beyond its purpose.
+
 ## Secrets
 
 - Never read or print tokens, environment files or database contents.
@@ -32,6 +37,7 @@ Premura is a self-hosted personal agent. It runs from the CLI or as a systemd se
 ## Validation
 
 - Load the `code-quality` skill before you change code.
+- Prove a result on the program that the user runs, in its version. A test with another copy can pass while the program of the user fails.
 - Run these commands before handoff, including documentation changes. `nix flake check` builds the package and runs the tests, each formatter, each linter, the link check and the stale check of the reference:
 
   ```bash
