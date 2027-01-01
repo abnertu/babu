@@ -151,7 +151,6 @@ premura run
 A message from an allowed user in that channel starts a run, unless it starts with `!premura`.
 While the model runs, Premura shows its mascot at work. The reply replaces it.
 Premura adds the emoji `premura_working` to its Discord application at the first start.
-It then deletes the emoji `premura_loading` of an earlier version.
 
 At a SIGTERM, Premura interrupts the runs in work and ends. The next start does this work one time:
 
@@ -185,7 +184,6 @@ On an Arch machine that Forma manages, the module of this flake runs the service
 
 On another host, write the service yourself. A user service can use the XDG paths above, and Home Manager can generate the configuration without secrets.
 Load secrets at runtime. Keep the SQLite state in writable storage.
-Premura does not migrate the configuration or the state of an earlier version.
 The database has a schema number. Each command that needs another number stops and leaves the file unchanged.
 Move that file away to start with an empty database.
 `check-runtime` makes the same comparison, so run it before you restart the service with a new version.

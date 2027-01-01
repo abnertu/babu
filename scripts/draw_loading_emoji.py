@@ -5,7 +5,7 @@ After a change of the drawing, run this from the repository root:
     nix shell --inputs-from . nixpkgs#python313 nixpkgs#imagemagick -c python scripts/draw_loading_emoji.py
 
 Discord keeps the image of an emoji that exists. So a new drawing also needs a new LOADING_NAME in
-src/premura/plugins/discord/bot.py, and the old name goes to OLD_LOADING_NAME.
+src/premura/plugins/discord/bot.py.
 """
 
 import subprocess
