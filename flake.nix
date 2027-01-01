@@ -71,9 +71,16 @@
             ./LICENSE
             ./pyproject.toml
             ./src
+            ./tests
           ];
         };
         build-system = [ python.pkgs.hatchling ];
+        # The tests run in each build of the package. A machine builds it with its own nixpkgs, and that
+        # lock moves without this repository. So the versions that the machine runs are the tested ones.
+        nativeCheckInputs = [
+          python.pkgs.pytest-asyncio
+          python.pkgs.pytestCheckHook
+        ];
         meta = {
           inherit (project) description;
           license = lib.licenses.mit;
@@ -204,7 +211,6 @@
                     ./docs/reference
                     ./scripts
                     ./src
-                    ./tests
                     ./config.example.toml
                     ./pyproject.toml
                   ];
@@ -212,7 +218,6 @@
               } "$TMPDIR/source"
               chmod -R u+w "$TMPDIR/source"
               cd "$TMPDIR/source"
-              pytest -q
               mypy
               python scripts/generate_reference.py --check
               ${lib.getExe self.packages.${system}.premura} check-config --config config.example.toml
