@@ -21,6 +21,7 @@ let
           users.groups = any;
           users.systemUsers = any;
           nixpkgs.hostPlatform = lib.mkOption { type = lib.types.str; };
+          desktop.assistant.socket = lib.mkOption { type = lib.types.nullOr lib.types.str; };
         };
         config.nixpkgs.hostPlatform = system;
         config.services.premura = {
@@ -37,6 +38,10 @@ let
               guild_id = 3;
               channel_id = 2;
               owner_user_ids = [ 1 ];
+            };
+            plugins.local = {
+              enabled = true;
+              users = [ "sample" ];
             };
           };
         };

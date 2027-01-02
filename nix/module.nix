@@ -31,6 +31,10 @@ in
       group = "premura";
       home = "/var/lib/premura";
     };
+    # The panel of Forma connects to the socket of the local plugin.
+    desktop.assistant.socket = lib.mkIf (cfg.settings.plugins.local.enabled or false) (
+      lib.mkDefault "/run/premura/acp.sock"
+    );
     arch.extensions.premura = {
       label = "premura";
       adapter = ./adapter.py;
@@ -52,6 +56,7 @@ in
         receipt = "/var/lib/nix-config/arch/premura.ready";
         pending = "/var/lib/nix-config/arch/premura.pending";
         # With XDG_CONFIG_HOME=/etc, Premura would load /etc/premura/agent.env itself, which only root can read.
+        # Without an enabled plugin that needs a token, the file can be missing.
         # A start that always fails is tried for about two hours, with up to five minutes between two tries.
         unit = ''
           [Unit]
@@ -66,8 +71,8 @@ in
           Type=simple
           User=premura
           Group=premura
-          EnvironmentFile=/etc/premura/agent.env
-          Environment=XDG_STATE_HOME=/var/lib
+          EnvironmentFile=-/etc/premura/agent.env
+          Environment=XDG_STATE_HOME=/var/lib XDG_RUNTIME_DIR=/run
           ExecStart=${lib.getExe package} run --config /etc/premura/config.toml
           Restart=on-failure
           RestartSec=5
@@ -75,6 +80,7 @@ in
           RestartMaxDelaySec=5min
           StateDirectory=premura
           StateDirectoryMode=0750
+          RuntimeDirectory=premura
           NoNewPrivileges=true
           PrivateTmp=true
           ProtectSystem=strict

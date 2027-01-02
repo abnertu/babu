@@ -24,6 +24,9 @@ from host_engine import (
     validate,
 )
 
+# The token that each plugin needs while it is enabled.
+TOKENS = {"discord": "DISCORD_TOKEN", "notion": "NOTION_TOKEN"}
+
 
 class Manifest(TypedDict):
     """The manifest of module.nix: absolute paths, the settings and the unit."""
@@ -67,6 +70,11 @@ class Premura(BaseServiceAdapter[Manifest]):
             context=invocation,
         )
 
+    def required_tokens(self) -> set[str]:
+        plugins = self.desired["settings"].get("plugins", {})
+
+        return {token for name, token in TOKENS.items() if plugins.get(name, {}).get("enabled")}
+
     def validate_secrets(self, path: Path) -> tuple[str, ...]:
         keys: set[str] = set()
         values: list[str] = []
@@ -87,9 +95,9 @@ class Premura(BaseServiceAdapter[Manifest]):
             keys.add(match.group(1))
             values.append(secret_value(match.group(2)))
 
-        # The service runs the Discord plugin; check-runtime checks other plugins.
-        if "DISCORD_TOKEN" not in keys:
-            raise Conflict("Premura secret configuration must hold DISCORD_TOKEN")
+        missing = self.required_tokens() - keys
+        if missing:
+            raise Conflict(f"Premura secret configuration must hold {' and '.join(sorted(missing))}")
 
         return tuple(values)
 
@@ -97,14 +105,19 @@ class Premura(BaseServiceAdapter[Manifest]):
         return dump_toml(self.desired["settings"])
 
     def preflight(self) -> None:
-        if not self.path("secrets").exists():
+        prepared = self.path("secrets").exists()
+        if not prepared and self.required_tokens():
             if self.path("receipt").exists():
                 raise Conflict("prepared Premura secrets are missing")
 
             raise NotReady(f"{self.path('secrets')} does not exist")
 
-        secrets = self.validate_file("secrets", 0o077)
-        self.native = self.native.redacting(*self.validate_secrets(secrets))
+        environment: tuple[str, ...] = ()
+        if prepared:
+            secrets = self.validate_file("secrets", 0o077)
+            self.native = self.native.redacting(*self.validate_secrets(secrets))
+            environment = ("--env-file", str(secrets))
+
         executable = self.desired["executable"]
         # Validate the declared settings before they replace the live file.
         descriptor, candidate = tempfile.mkstemp(suffix=".toml")
@@ -121,8 +134,7 @@ class Premura(BaseServiceAdapter[Manifest]):
                 "check-runtime",
                 "--config",
                 candidate,
-                "--env-file",
-                str(secrets),
+                *environment,
             )
         finally:
             os.unlink(candidate)
@@ -179,7 +191,9 @@ class Premura(BaseServiceAdapter[Manifest]):
         self.preflight()
         retry = self.path("pending").exists()
         self.path("pending").touch()
-        self.ensure_metadata(self.path("secrets").parent, "root", "premura", 0o750)
+        # A service without a token needs no preparation, so this directory can be missing.
+        self.path("config").parent.mkdir(mode=0o750, exist_ok=True)
+        self.ensure_metadata(self.path("config").parent, "root", "premura", 0o750)
         configured = self.write_config()
         changed = self.write_unit(self.path("unitPath"), self.desired["unit"], self.path("receipt"), self.path("pending"))
         if changed:

@@ -59,7 +59,7 @@ class PremuraTests(unittest.TestCase):
         executable.touch()
         self.desired: adapter.Manifest = {
             "executable": str(executable),
-            "settings": {"llm": {"max_tokens": 4096}},
+            "settings": {"llm": {"max_tokens": 4096}, "plugins": {"discord": {"enabled": True}}},
             "config": "/etc/premura/config.toml",
             "secrets": "/etc/premura/agent.env",
             "stateHome": "/var/lib",
@@ -88,6 +88,22 @@ class PremuraTests(unittest.TestCase):
     def test_missing_prepared_configuration_is_drift(self):
         (self.root / "var/lib/nix-config/arch/premura.ready").touch()
         with self.assertRaises(adapter.Conflict):
+            self.subject().preflight()
+
+    def test_only_the_tokens_of_enabled_plugins_are_necessary(self):
+        self.desired["settings"] = {"plugins": {"discord": {"enabled": False}, "local": {"enabled": True}}}
+        (self.root / "etc/premura").rmdir()
+        self.subject().converge()
+        self.assertIn("premura.service", self.fake_run.active)
+        self.assertFalse(any("--env-file" in call for call in self.fake_run.calls))
+        self.assertTrue((self.root / "etc/premura/config.toml").exists())
+
+        secrets = self.root / "etc/premura/agent.env"
+        secrets.write_text("NOTION_TOKEN=synthetic-notion\n")
+        secrets.chmod(0o600)
+        self.subject().preflight()
+        self.desired["settings"] = {"plugins": {"discord": {"enabled": True}}}
+        with self.assertRaisesRegex(adapter.Conflict, "DISCORD_TOKEN"):
             self.subject().preflight()
 
     def test_invalid_secrets_do_not_enter_diagnostics(self):
