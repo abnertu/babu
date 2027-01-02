@@ -157,12 +157,12 @@ class FinanceService:
                 "date": ("date", parse_period(args.date)),
                 "amount": ("number", args.amount),
             }
-            await self.pages.delete(str(args.id), names, expected, run_id)
+            title = await self.pages.delete(str(args.id), names, expected, run_id)
 
             return ToolResult.ok(
                 {
                     "expense_id": str(args.id),
-                    "title": args.title,
+                    "title": title,
                     "date": args.date,
                     "amount": str(args.amount),
                     **DELETED,

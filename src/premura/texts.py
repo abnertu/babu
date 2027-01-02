@@ -76,6 +76,10 @@ class Text(Enum):
     CLARIFY = ("Please clarify the tool arguments.", "請補充說明工具的參數。")
     INVALID_ARGUMENTS = ("Tool arguments do not match its schema", "工具的參數不正確，請補充說明。")
     ITEM_NOT_FOUND = ("No item has the name: {name}", "找不到這個名稱的項目：{name}")
+    ITEM_UNCERTAIN = (
+        "Too many items are similar to this name to check each one: {name}. Give the name exactly as Notion shows it",
+        "相近的項目太多，無法逐一確認這個名稱：{name}。請提供與 Notion 完全相同的名稱。",
+    )
     ITEM_AMBIGUOUS = ("More than one item has this name: {names}", "有多個項目符合這個名稱：{names}")
 
     # Discord
@@ -135,6 +139,7 @@ def sentences(language: Language, *parts: str) -> str:
 QUESTIONS = {
     "INVALID_ARGUMENTS": Text.INVALID_ARGUMENTS,
     "RELATION_NOT_FOUND": Text.ITEM_NOT_FOUND,
+    "RELATION_UNCERTAIN": Text.ITEM_UNCERTAIN,
     "RELATION_AMBIGUOUS": Text.ITEM_AMBIGUOUS,
 }
 

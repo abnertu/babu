@@ -4,7 +4,8 @@ from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from .client import NotionClient, NotionError
-from .mapping import Given, build_properties, compact_id, extract_property_value, same_value
+from .mapping import Given, build_properties, compact_id, comparable_text, extract_property_value, same_value
+from .names import compact_name
 from .relations import name_relations
 
 if TYPE_CHECKING:
@@ -33,6 +34,16 @@ class ChangedPages:
 
     def contains(self, run_id: str, page_id: str) -> bool:
         return compact_id(page_id) in self._runs.get(run_id, set())
+
+
+def _expected_value(present: dict[str, Any], expected: dict[str, Any]) -> bool:
+    """Return whether a page holds an expected value. A title can differ in spaces and case."""
+    if same_value(present, expected):
+        return True
+
+    title, expected_title = (compact_name(comparable_text(prop.get("title") or [])) for prop in (present, expected))
+
+    return bool(title) and title == expected_title
 
 
 class DataSourcePages:
@@ -93,8 +104,11 @@ class DataSourcePages:
 
         return [warning["message"] for warning in written.get("warnings", [])]
 
-    async def delete(self, page_id: str, names: dict[str, str], expected: Given, run_id: str) -> None:
-        """Move a page to the trash, if it holds the expected values. The user approved these, not the ID."""
+    async def delete(self, page_id: str, names: dict[str, str], expected: Given, run_id: str) -> str:
+        """Move a page to the trash, if it holds the expected values, and return its title.
+
+        The user approved the values, not the ID.
+        """
         if self.changed.contains(run_id, page_id):
             raise NotionError(
                 "CHANGED_IN_RUN", "This run changed the item, or tried to. Nothing was deleted. The user can ask for it again"
@@ -106,7 +120,7 @@ class DataSourcePages:
         different += [
             argument
             for argument in expected
-            if argument not in missing and not same_value(page["properties"][names[argument]], properties[names[argument]])
+            if argument not in missing and not _expected_value(page["properties"][names[argument]], properties[names[argument]])
         ]
         if different:
             raise NotionError(
@@ -114,3 +128,5 @@ class DataSourcePages:
             )
 
         await self.client.update_page(page["id"], {"in_trash": True})
+
+        return str(extract_property_value(page["properties"][names["title"]]))

@@ -5,6 +5,7 @@ from premura.plugins.notion.schemas.task import RelationRef
 from premura.texts import QUESTIONS
 
 from .client import NotionClient, NotionError
+from .names import compact_name, find_similar
 
 if TYPE_CHECKING:
     from .schema import NotionSchemaCache
@@ -48,6 +49,16 @@ class RelationResolver:
         )
         matches = [(str(page.get("id", "")), _title(page, prop_name)) for page in pages]
         matches = [(page_id, name) for page_id, name in matches if name.casefold() == reference.name.casefold()]
+        cut = False
+        if not matches:
+            pages, cut = await find_similar(self.client, data_source_id, prop_name, reference.name)
+            matches = [(str(page.get("id", "")), _title(page, prop_name)) for page in pages]
+            matches = [(page_id, name) for page_id, name in matches if compact_name(name) == compact_name(reference.name)]
+
+        # A page that was not read can have the name too.
+        if cut and len(matches) < 2:
+            raise RelationResolutionError("RELATION_UNCERTAIN", name=reference.name)
+
         if not matches:
             raise RelationResolutionError("RELATION_NOT_FOUND", name=reference.name)
 

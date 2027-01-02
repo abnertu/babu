@@ -195,6 +195,9 @@ The process ends when the last transport ends. So without the socket, a failure 
 
 The [tool reference](docs/reference/tools.md) lists the tools that the plugin registers.
 
+The name of an item matches also when it differs only in spaces and case. A name that matches as written wins.
+For another writing, Premura reads at most 300 similar items of a database. When there are more, it says that it did not check each one.
+
 Premura changes and deletes only tasks and transactions in the data sources of the principal.
 A change takes effect at once. `premura show RUN_ID --receipts` prints the old and the new value of each changed property.
 For a passage in the body of a task, it prints the old and the new text in the arguments of the call.
@@ -203,6 +206,7 @@ An edit of a body adds only tags that format text. It adds no image, because Not
 A delete moves the item to the trash of Notion, where you can restore it. Premura cannot restore it.
 The approval shows the title and the date of the item, and the amount of a transaction.
 Premura deletes nothing when one of these values differs from the item in Notion.
+The title can differ in spaces and case, and the approval shows it as the model wrote it. The result shows the title of Notion.
 It also refuses to delete an item that the same run changed. A new process does not know the changes of an earlier one.
 So this refusal does not work when `premura resume RUN_ID --approve` gives the approval.
 

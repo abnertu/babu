@@ -20,7 +20,7 @@ class NotionError(Exception):
             error_code=self.code,
             error_message=str(self),
             outcome_unknown=self.outcome_unknown,
-            requires_input=self.code in {"RELATION_NOT_FOUND", "RELATION_AMBIGUOUS"},
+            requires_input=self.code in {"RELATION_NOT_FOUND", "RELATION_AMBIGUOUS", "RELATION_UNCERTAIN"},
         )
 
 
@@ -106,6 +106,22 @@ class NotionClient:
     async def query_data_source(self, data_source_id: str, filter_body: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         body = await self._request("POST", f"/data_sources/{data_source_id}/query", filter_body or {})
         return cast(list[dict[str, Any]], body.get("results", []))
+
+    async def query_pages(
+        self, data_source_id: str, filter_body: dict[str, Any], max_requests: int
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Return the pages of up to `max_requests` answers, and whether Notion has more."""
+        pages: list[dict[str, Any]] = []
+        cursor: dict[str, Any] = {}
+        for _ in range(max_requests):
+            body = await self._request("POST", f"/data_sources/{data_source_id}/query", filter_body | cursor)
+            pages.extend(body.get("results", []))
+            if not body.get("has_more"):
+                return pages, False
+
+            cursor = {"start_cursor": body["next_cursor"]}
+
+        return pages, True
 
     async def retrieve_data_source(self, data_source_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/data_sources/{data_source_id}")

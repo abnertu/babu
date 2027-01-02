@@ -13,6 +13,7 @@ from premura.llm.models import AssistantResponse, ToolCall
 from premura.plugins.notion.client import NotionClient
 from premura.plugins.notion.config import NotionSettings
 from premura.plugins.notion.plugin import NotionPlugin
+from premura.texts import QUESTIONS
 from premura.tools.executor import ToolExecutor
 from premura.tools.policy import Policy
 from premura.tools.registry import ToolRegistry
@@ -63,6 +64,20 @@ def transaction():
     return page(TRANSACTION, FINANCE, properties)
 
 
+def matches(item, condition):
+    """Apply a title filter as Notion does, which knows nothing about spaces. Other filters match each page."""
+    if "and" in condition:
+        return all(matches(item, part) for part in condition["and"])
+
+    if "title" not in condition:
+        return True
+
+    title = item["properties"][condition["property"]]["title"][0]["plain_text"].casefold()
+    [(operator, value)] = condition["title"].items()
+
+    return title == value.casefold() if operator == "equals" else value.casefold() in title
+
+
 class FakeNotion:
     """Keep the pages in memory and record each request."""
 
@@ -81,6 +96,17 @@ class FakeNotion:
     def writes(self):
         return [(path, body) for method, path, body in self.requests if method == "PATCH"]
 
+    def name_categories(self, *titles):
+        """Replace the categories, and return their IDs."""
+        self.pages = {key: item for key, item in self.pages.items() if item["parent"]["data_source_id"] != CATEGORIES}
+        ids = [f"{number:08d}-0000-4000-8000-00000000000c" for number in range(len(titles))]
+        self.pages |= {key: page(key, CATEGORIES, {"Name": text("title", title)}) for key, title in zip(ids, titles, strict=True)}
+
+        return ids
+
+    def queries(self, source):
+        return [body for _, path, body in self.requests if path == f"/data_sources/{source}/query" and "filter" in body]
+
     def respond(self, request):
         path = request.url.path.removeprefix("/v1")
         body = json.loads(request.content) if request.content else None
@@ -93,7 +119,12 @@ class FakeNotion:
                 if found["parent"]["data_source_id"].replace("-", "") == item.replace("-", "")
             ]
             if rest:
-                return httpx.Response(200, json={"results": source})
+                found = [page for page in source if matches(page, body.get("filter", {}))]
+                start = int(body.get("start_cursor", 0))
+                end = start + body.get("page_size", 100)
+                more = {"has_more": end < len(found), "next_cursor": str(end) if end < len(found) else None}
+
+                return httpx.Response(200, json={"results": found[start:end], **more})
 
             properties = {name: {"type": value["type"]} for name, value in source[0]["properties"].items()}
             if "Category" in properties:
@@ -501,3 +532,81 @@ async def test_question_about_a_name_has_the_language_of_its_reader(notion, name
     state, _ = await notion.run(call, language="zh-TW")
     assert (state.status, state.content) == (RunStatus.AWAITING_INPUT, question)
     assert json.loads(state.messages[-1].content)["error_message"] == for_model
+
+
+WRITINGS = pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("更新README檔案", "更新 README 檔案"),
+        ("更新 README 檔案", "更新readme檔案"),
+        ("更 新README檔 案", "更新READ ME檔案"),
+    ],
+    ids=["more spaces", "fewer spaces", "spaces in a word"],
+)
+
+
+@WRITINGS
+async def test_relation_name_can_differ_in_spaces(notion, title, name):
+    wanted, _ = notion.name_categories(title, "更新README檔案2")
+    await notion.run(("notion_update_transaction", {"id": TRANSACTION, "category": name}))
+    assert notion.writes == [(f"/pages/{TRANSACTION}", {"properties": {"Category": {"relation": [{"id": wanted}]}}})]
+
+
+async def test_relation_name_as_written_wins_with_one_request(notion):
+    _, wanted = notion.name_categories("更新README檔案", "更新 README 檔案")
+    await notion.run(("notion_update_transaction", {"id": TRANSACTION, "category": "更新 README 檔案"}))
+    [(_, body)] = notion.writes
+    assert body["properties"]["Category"]["relation"] == [{"id": wanted}]
+    assert len(notion.queries(CATEGORIES)) == 1
+
+
+@pytest.mark.parametrize(
+    ("titles", "error", "requests"),
+    [
+        (["讀 書會", "讀書 會"], "RELATION_AMBIGUOUS", 2),
+        (["讀書"], "RELATION_NOT_FOUND", 2),
+        # The name is in the last answer that Premura reads, or in the first one that it does not read.
+        ([f"讀書會{number}" for number in range(299)] + ["讀書 會"], None, 4),
+        ([f"讀書會{number}" for number in range(300)] + ["讀書 會"], "RELATION_UNCERTAIN", 4),
+        (["讀書 會"] + [f"讀書會{number}" for number in range(300)], "RELATION_UNCERTAIN", 4),
+    ],
+    ids=["two writings", "no item", "last answer", "not read", "one found, more not read"],
+)
+async def test_similar_names_are_read_up_to_a_limit(notion, titles, error, requests):
+    notion.name_categories(*titles)
+    state, _ = await notion.run(("notion_update_transaction", {"id": TRANSACTION, "category": "讀書會"}))
+    assert len(notion.queries(CATEGORIES)) == requests
+    assert len(notion.writes) == (0 if error else 1)
+    if error:
+        assert state.status == RunStatus.AWAITING_INPUT
+        assert QUESTIONS[error].of("en", name="讀書會", names=titles[:2]) == state.content
+
+
+@WRITINGS
+async def test_search_finds_a_title_with_other_spaces(notion, title, name):
+    wanted, _ = notion.name_categories(f"{title}（舊）", "檔案README更新")
+    _, [result] = await notion.run(("notion_search", {"query": name}))
+    assert [item["id"] for item in result["data"]["results"]] == [wanted]
+    assert "incomplete" not in result["data"]
+
+
+async def test_search_as_written_wins_with_one_request(notion):
+    wanted, _ = notion.name_categories("讀書會", "讀書 會")
+    _, [result] = await notion.run(("notion_search", {"query": "讀書會", "database": "categories"}))
+    assert [item["id"] for item in result["data"]["results"]] == [wanted]
+    assert len(notion.queries(CATEGORIES)) == 1
+
+
+async def test_search_says_when_it_did_not_read_each_title(notion):
+    notion.name_categories(*(f"會書讀{number}" for number in range(301)))
+    _, [result] = await notion.run(("notion_search", {"query": "讀書會", "database": "categories"}))
+    assert result["data"]["results"] == []
+    assert result["data"]["incomplete"]
+
+
+@WRITINGS
+async def test_delete_accepts_other_spaces_and_returns_the_real_title(notion, title, name):
+    notion.pages[TASK]["properties"]["Name"] = text("title", title)
+    _, [result] = await notion.run((DELETE_TASK[0], DELETE_TASK[1] | {"title": name}))
+    assert notion.writes == [(f"/pages/{TASK}", {"in_trash": True})]
+    assert result["data"]["title"] == title

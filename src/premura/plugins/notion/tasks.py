@@ -271,9 +271,9 @@ class TaskService:
                 "title": ("title", args.title.strip() or None),
                 "due": ("date", parse_period(args.due) if args.due else None),
             }
-            await self.pages.delete(str(args.id), names, expected, run_id)
+            title = await self.pages.delete(str(args.id), names, expected, run_id)
 
-            return ToolResult.ok({"task_id": str(args.id), "title": args.title, **DELETED})
+            return ToolResult.ok({"task_id": str(args.id), "title": title, **DELETED})
         except NotionError as exc:
             return exc.result()
 

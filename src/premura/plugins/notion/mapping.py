@@ -105,7 +105,7 @@ def compact_id(value: str) -> str:
     return value.replace("-", "").casefold()
 
 
-def _comparable_text(items: list[dict[str, Any]]) -> str:
+def comparable_text(items: list[dict[str, Any]]) -> str:
     return "".join(item["plain_text"] if "plain_text" in item else item["text"]["content"] for item in items).strip()
 
 
@@ -114,8 +114,8 @@ def _comparable_ids(items: list[dict[str, Any]]) -> set[str]:
 
 
 _COMPARABLE_FORMS: dict[str, Callable[[Any], object]] = {
-    "title": _comparable_text,
-    "rich_text": _comparable_text,
+    "title": comparable_text,
+    "rich_text": comparable_text,
     "select": lambda option: option["name"],
     "status": lambda option: option["name"],
     "date": lambda value: read_period({"date": value}),
