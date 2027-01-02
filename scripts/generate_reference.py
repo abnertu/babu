@@ -15,6 +15,7 @@ from premura.config import ApplicationConfig
 from premura.main import parser as premura_parser
 from premura.plugins.discord.config import DiscordSecrets, DiscordSettings
 from premura.plugins.discord.handler import COMMANDS, PREFIX
+from premura.plugins.local.config import LocalSettings
 from premura.plugins.notion.client import NotionClient
 from premura.plugins.notion.config import NotionSecrets, NotionSettings
 from premura.plugins.notion.plugin import NotionPlugin
@@ -139,6 +140,8 @@ def configuration_page() -> str:
         settings_table(ApplicationConfig),
         "## Discord\n",
         settings_table(DiscordSettings, "plugins.discord."),
+        "## Local socket\n",
+        settings_table(LocalSettings, "plugins.local."),
         "## Notion\n",
         settings_table(NotionSettings, "plugins.notion."),
         "## Credentials\n",

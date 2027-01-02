@@ -1,7 +1,7 @@
 # Harness execution
 
 The harness is the part of Premura that runs the model and its tools and saves each step. It is the code in `src/premura/harness/`, which imports no transport and no Notion code.
-A transport takes the requests of a user: the CLI or Discord. The Notion plugin adds tools. `bootstrap.py` and `plugins/loader.py` name each plugin that Premura can load.
+A transport takes the requests of a user: the CLI, Discord or the local socket. The Notion plugin adds tools. `bootstrap.py` and `plugins/loader.py` name each plugin that Premura can load.
 
 ## Requests and identities
 
@@ -10,6 +10,7 @@ The principal is the user that owns the run:
 
 - In Discord, `MessageAuthorizer` checks the server, the channel and the user. The principal is `discord:<user-id>`.
 - The CLI uses the account that runs the command. The principal is `local:<uid>`.
+- On the local socket, the kernel names the account of the connection. The principal is `local:<uid>`.
 
 No command and no option selects another principal.
 
@@ -38,6 +39,7 @@ The optional Notion mapping `properties.external_id` writes the operation ID int
 In one process, the requests for one session wait for each other. A lease in the database stops a second process from working on the same session.
 The lease ends 60 seconds after the run timeout, so a run reaches its own time limit first. After a crash of a CLI command, resume the run when the lease has ended.
 `premura run` clears the leases of the Discord principals at its start, because only one service answers in Discord. A `chat` in work keeps its lease.
+The local socket clears the leases of its own sessions, which start with `panel:`.
 
 ## Database
 
@@ -49,13 +51,31 @@ One worker thread runs each SQLite statement, in the order of the calls. A state
 
 A SIGTERM closes the harness for new runs and interrupts each run in work. The run stays `running`, its lease goes, and then the database closes. A request that waited for an earlier run of its session is saved as `queued`. The status of the process is 0.
 
-After the first ready event of a process, the Discord transport handles the runs of its own channel that an earlier process left:
+After its first ready event, a Discord client handles the runs of its own channel that an earlier process or an earlier client left:
 
 - It continues a `queued` or `running` run when its principal is a configured owner and the run changed within the last run timeout. The column `attempted` is set before the run continues, so no later start tries it again. The rules for receipts and interrupted writes are the same as for `resume`.
 - It names each other interrupted run of an owner in the channel. More than three share a message.
 - It sends the text of each run in another state that has no delivery mark. The first line says that it can be a repeat, because Discord cannot tell whether an earlier message arrived.
 
 The column `delivered` says that the channel got the present state. The transport sets it after the last part of the text is sent. A run that continues loses the mark.
+
+The local socket continues no run. Its start cancels each run that an earlier process left in work or waiting, before it listens.
+
+## The local socket
+
+The socket speaks a subset of version 1 of the [Agent Client Protocol](https://agentclientprotocol.com/protocol/v1/overview): JSON-RPC 2.0, with one message in each line.
+
+- The client sends `initialize`, `session/new`, `session/prompt` and `session/cancel`. Premura sends `session/update`, `session/request_permission` and `$/cancel_request`.
+- A session, its history, its runs and its approvals belong to one connection. Another connection cannot use them.
+- A connection has one open prompt at a time and at most 64 sessions. One more gets an error.
+- Premura sends the start and the end of each tool call, and the reply as a whole. It sends no result of a tool.
+- An approval request ends at `harness.approval_ttl_seconds`. Only the option `allow-once` approves the operation.
+- When a tool asks for input, the response holds `_meta["premura/awaitsInput"]`. The next prompt of the session is the answer.
+- A line has at most 1 MiB. Premura closes the connection after a longer one, and when the client reads nothing for 10 seconds.
+
+`session/cancel` and the end of the connection cancel the run at once, also inside a model call or a tool call.
+Premura does not wait for a tool that does not stop. The result of its write is then unknown.
+The text of the cancelled run names each completed write, and each write with an unknown result.
 
 ## Session history
 
@@ -92,7 +112,7 @@ When a model response is empty, the harness asks one time for the reply, if a mo
 
 - `partial` is a final reply after a tool error.
 - `exhausted` names the limit that the run reached. It includes the context limit and the output limit that the model server reports. The receipts stay.
-- `cancelled` starts no further tool. It cannot undo an action in progress or a completed external write. `premura show RUN_ID --receipts` prints the old values of a change in Notion.
+- `cancelled` starts no further tool. `premura cancel` and the Discord command wait for the present model call or tool call to end. It cannot undo an action in progress or a completed external write. `premura show RUN_ID --receipts` prints the old values of a change in Notion.
 
 ## Plugin contracts
 

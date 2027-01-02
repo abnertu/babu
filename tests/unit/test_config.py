@@ -37,8 +37,8 @@ def test_missing_model_is_reported_by_its_name(tmp_path, content):
 def test_plugins_are_optional_and_unknown_configuration_is_rejected(monkeypatch):
     monkeypatch.delenv("NOTION_TOKEN", raising=False)
     monkeypatch.delenv("DISCORD_TOKEN", raising=False)
-    PluginConfiguration(ApplicationConfig(llm=MODEL)).check_secrets(None)
-    PluginConfiguration(ApplicationConfig(llm=MODEL, plugins={"discord": {"enabled": False}})).check_secrets(None)
+    PluginConfiguration(ApplicationConfig(llm=MODEL)).check_host(None)
+    PluginConfiguration(ApplicationConfig(llm=MODEL, plugins={"discord": {"enabled": False}})).check_host(None)
     with pytest.raises(ValueError, match="Unknown plugins"):
         PluginConfiguration(ApplicationConfig(llm=MODEL, plugins={"shell": {"enabled": True}}))
 
@@ -69,9 +69,9 @@ def test_plugin_credentials_are_required_only_when_enabled_and_never_rendered(tm
     )
     plugins = PluginConfiguration(config)
     with pytest.raises(ValidationError):
-        plugins.check_secrets(None)
+        plugins.check_host(None)
 
     env = tmp_path / "agent.env"
     env.write_text("NOTION_TOKEN=synthetic-private\n")
-    plugins.check_secrets(env)
+    plugins.check_host(env)
     assert "synthetic-private" not in repr(NotionSecrets.load(env))

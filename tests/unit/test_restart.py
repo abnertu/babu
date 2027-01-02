@@ -78,6 +78,10 @@ class Service:
         self.store = RunStore(self.database)
         await self.store.clear_leases("discord:")
         self.harness = RunRunner(self, registry, ToolExecutor(registry, Policy()), self.store, HarnessSettings())
+        self.connect()
+
+    def connect(self):
+        """Make a new client of Discord in this process."""
         self.plugin = DiscordPlugin(DiscordSettings(guild_id=3, channel_id=2, owner_user_ids=[1, 4]), self.harness)
         self.plugin.get_channel = lambda channel: self.channel if channel == 2 and self.found else None
         self.plugin.fetch_channel = self.fetch_channel
@@ -321,6 +325,18 @@ async def test_start_answers_a_message_that_waited_for_an_earlier_one(service):
     assert await service.restart() == ["reply to first", "reply to second"]
     state = await service.store.by_event("discord", "second", "discord:1")
     assert [m.content for m in state.messages if m.role == "user"] == ["first", "second"]
+
+
+async def test_new_client_in_the_same_process_answers_the_message_of_the_closed_one(service):
+    entered, _ = hold(service)
+    answer = asyncio.create_task(service.plugin.on_message(message("first", service.channel)))
+    await entered.wait()
+    await service.plugin.close()
+    assert answer.done()
+    service.tool = service.succeed
+    service.connect()
+    await service.plugin.on_ready()
+    assert service.channel.sent == ["reply to first"]
 
 
 @pytest.mark.parametrize("fetched", [True, False])

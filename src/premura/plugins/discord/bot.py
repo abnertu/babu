@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -48,6 +50,7 @@ class DiscordPlugin(commands.Bot):
         self.authorizer = MessageAuthorizer(settings.guild_id, settings.channel_id, settings.owner_user_ids)
         self.settings, self.harness = settings, harness
         self._cleanups: set[asyncio.Task[Any]] = set()
+        self._working: set[asyncio.Task[Any]] = set()
         self._loading: str | None = None
         self._started, self._recovered = time.time(), False
         # The run that the start continues now, and the final results that it sends.
@@ -65,7 +68,34 @@ class DiscordPlugin(commands.Bot):
         else:
             self._loading = str(emoji)
 
+    @contextmanager
+    def _handling(self) -> Iterator[None]:
+        """Let `close` end the current task."""
+        task = asyncio.current_task()
+        assert task is not None
+        self._working.add(task)
+        try:
+            yield
+        finally:
+            self._working.discard(task)
+
+    async def close(self) -> None:
+        # A closed client cannot send a reply. The next client continues the interrupted runs and answers.
+        handlers = self._working.copy()
+        for task in handlers:
+            task.cancel()
+
+        if handlers:
+            await asyncio.wait(handlers)
+
+        await super().close()
+
     async def on_ready(self) -> None:
+        with self._handling():
+            await self._recover()
+
+    async def _recover(self) -> None:
+        """Handle the runs that an earlier client left."""
         # Discord sends this event again after each new session of the gateway.
         if self._recovered:
             return
@@ -100,7 +130,7 @@ class DiscordPlugin(commands.Bot):
         return {f"discord:{user}" for user in self.settings.owner_user_ids}
 
     async def _undelivered(self) -> list[UndeliveredRun]:
-        """Return the runs that an earlier process left in the configured channel."""
+        """Return the runs that an earlier client left in the configured channel."""
         session = f"{self.settings.guild_id}:{self.settings.channel_id}"
 
         return await self.harness.store.undelivered("discord", session, self._started)
@@ -166,6 +196,10 @@ class DiscordPlugin(commands.Bot):
         if not self.authorizer.allows(message) or not message.content.strip():
             return
 
+        with self._handling():
+            await self._reply(message)
+
+    async def _reply(self, message: Any) -> None:
         thinking: asyncio.Task[Any] | None = None
 
         async def show_event(event: RunEvent) -> None:

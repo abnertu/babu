@@ -10,13 +10,14 @@ Self-hosted personal agent.
 
 positional arguments:
   {run,chat,check-config,check-runtime,runs,show,resume,cancel}
-    run                 Start the Discord transport.
+    run                 Start each enabled transport: Discord and the local
+                        socket.
     chat                Send one message. The model can execute the enabled
                         tools.
     check-config        Validate the configuration. It contacts no service.
-    check-runtime       Validate the configuration, the credentials of the
-                        enabled plugins and the schema of the database. It
-                        contacts no service.
+    check-runtime       Validate the configuration, the credentials and the
+                        accounts of the enabled plugins, and the schema of the
+                        database. It contacts no service.
     runs                List the ID, the status and the session of your 20
                         most recent runs.
     show                Print the saved state of a run.
@@ -34,7 +35,7 @@ options:
 ```text
 usage: premura run [-h] [--config CONFIG] [--env-file ENV_FILE]
 
-Start the Discord transport.
+Start each enabled transport: Discord and the local socket.
 
 options:
   -h, --help           show this help message and exit
@@ -88,8 +89,8 @@ options:
 ```text
 usage: premura check-runtime [-h] [--config CONFIG] [--env-file ENV_FILE]
 
-Validate the configuration, the credentials of the enabled plugins and the
-schema of the database. It contacts no service.
+Validate the configuration, the credentials and the accounts of the enabled
+plugins, and the schema of the database. It contacts no service.
 
 options:
   -h, --help           show this help message and exit

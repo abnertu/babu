@@ -41,6 +41,13 @@ A kind of table shows its settings at its first appearance. The later ones have 
 | `plugins.discord.channel_id` | integer, more than 0 | required | Channel that Premura listens to. |
 | `plugins.discord.owner_user_ids` | list of integer, each more than 0 | required | Users that can start and control runs. At least one. |
 
+## Local socket
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `plugins.local.enabled` | boolean | `false` | Serve the socket `$XDG_RUNTIME_DIR/premura/acp.sock`. |
+| `plugins.local.users` | list of string, each length at least 1 | required | Accounts of this machine that can start and control runs on the socket. At least one. |
+
 ## Notion
 
 | Setting | Type | Default | Description |

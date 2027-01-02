@@ -1,8 +1,11 @@
 import asyncio
+import itertools
 import json
 import os
+import pwd
 import re
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -88,6 +91,9 @@ def test_cli_uses_xdg_config_and_persists_runs_across_processes(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+DISCORD = "[plugins.discord]\nenabled = true\nguild_id = 3\nchannel_id = 2\nowner_user_ids = [1]\n"
 
 
 @pytest.fixture
@@ -188,10 +194,11 @@ def test_cli_run_takes_the_session_of_a_killed_process(cli, monkeypatch):
 
     states = []
 
-    async def serve(config, env_file, harness):
+    async def serve(settings, env_file, harness):
         states.append(await harness.start(message))
 
     monkeypatch.setattr("premura.main._serve_discord", serve)
+    cli.config.write_text(cli.config.read_text() + DISCORD)
     cli("run")
     assert [state.request.principal_id for state in states] == ["discord:1"]
     # A `chat` in another process keeps its session, and its refused request leaves no run.
@@ -206,7 +213,7 @@ def test_cli_run_ends_in_order_at_a_sigterm(cli, monkeypatch, tmp_path, working)
     def unhandled(*args):
         raise AssertionError("The service has no handler for SIGTERM")
 
-    async def serve(config, env_file, harness):
+    async def serve(settings, env_file, harness):
         entered = asyncio.Event()
 
         class WaitingLLM:
@@ -229,6 +236,7 @@ def test_cli_run_ends_in_order_at_a_sigterm(cli, monkeypatch, tmp_path, working)
                 await asyncio.wait_for(harness.start(request("late", "default")), 5)
 
     monkeypatch.setattr("premura.main._serve_discord", serve)
+    cli.config.write_text(cli.config.read_text() + DISCORD)
     previous = signal.signal(signal.SIGTERM, unhandled)
     try:
         cli("run")
@@ -266,8 +274,126 @@ def test_cli_run_starts_only_an_enabled_discord_plugin(cli, monkeypatch, tmp_pat
 
     environment = tmp_path / "synthetic.env"
     environment.write_text("DISCORD_TOKEN=synthetic\n")
-    cli.config.write_text(
-        cli.config.read_text() + "[plugins.discord]\nenabled = true\nguild_id = 3\nchannel_id = 2\nowner_user_ids = [1]\n"
-    )
+    cli.config.write_text(cli.config.read_text() + DISCORD)
     assert cli("run", "--env-file", str(environment)) == ""
     assert started == [(2, "synthetic")]
+
+
+BOTH = DISCORD + '[plugins.local]\nenabled = true\nusers = ["fixture"]\n'
+
+
+def test_cli_run_tries_discord_again_while_the_socket_serves(cli, monkeypatch, caplog):
+    monkeypatch.setattr("premura.main.DISCORD_RETRY_SECONDS", (0.01, 0.03))
+    connected, attempts = asyncio.Event(), []
+
+    async def discord(settings, env_file, harness):
+        attempts.append(asyncio.get_running_loop().time())
+        if len(attempts) < 5:
+            raise OSError("synthetic-secret")
+
+        connected.set()
+        await asyncio.Event().wait()
+
+    async def local(settings, harness):
+        await asyncio.wait_for(connected.wait(), 5)
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.wait_for(asyncio.Event().wait(), 5)
+
+    monkeypatch.setattr("premura.main._serve_discord", discord)
+    monkeypatch.setattr("premura.main._serve_local", local)
+    cli.config.write_text(cli.config.read_text() + BOTH)
+    cli("run")
+    retries = [record.args for record in caplog.records if record.msg.startswith("transport_retry")]
+    assert retries == [("discord", "OSError", delay) for delay in (0.01, 0.02, 0.03, 0.03)]
+    pauses = [later - earlier for earlier, later in itertools.pairwise(attempts)]
+    assert all(pause >= delay - 0.002 for pause, (*_, delay) in zip(pauses, retries, strict=True))
+    assert "synthetic-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("plugins", [DISCORD, BOTH])
+def test_cli_run_ends_with_the_failure_of_discord_when_nothing_else_serves(cli, monkeypatch, capsys, plugins):
+    monkeypatch.setattr("premura.main.DISCORD_RETRY_SECONDS", (0.01, 0.01))
+
+    async def discord(settings, env_file, harness):
+        raise OSError("unavailable")
+
+    async def local(settings, harness):
+        await asyncio.sleep(0.05)
+
+    monkeypatch.setattr("premura.main._serve_discord", discord)
+    monkeypatch.setattr("premura.main._serve_local", local)
+    cli.config.write_text(cli.config.read_text() + plugins)
+    with pytest.raises(SystemExit):
+        cli("run")
+
+    assert "unavailable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("terminated", [False, True])
+def test_cli_run_serves_discord_after_a_failure_of_the_socket(cli, monkeypatch, caplog, terminated):
+    """Without a signal, the process ends with the failure when the last transport ends."""
+    served = []
+
+    async def discord(settings, env_file, harness):
+        while "transport_ended name=local category=OSError" not in caplog.text:
+            await asyncio.sleep(0.001)
+
+        served.append((await harness.start(request("hello", "default"))).status)
+        if terminated:
+            os.kill(os.getpid(), signal.SIGTERM)
+            await asyncio.wait_for(asyncio.Event().wait(), 5)
+
+    async def local(settings, harness):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr("premura.main._serve_discord", discord)
+    monkeypatch.setattr("premura.main._serve_local", local)
+    cli.config.write_text(cli.config.read_text() + BOTH)
+    if terminated:
+        cli("run")
+    else:
+        with pytest.raises(SystemExit):
+            cli("run")
+
+    assert served == [RunStatus.FAILED]
+
+
+def test_cli_check_runtime_refuses_an_unknown_account(cli, capsys):
+    cli.config.write_text(cli.config.read_text() + '[plugins.local]\nenabled = true\nusers = ["no-such-account"]\n')
+    with pytest.raises(SystemExit):
+        cli("check-runtime")
+
+    assert "no-such-account" in capsys.readouterr().err
+
+
+def test_cli_run_serves_the_socket_without_a_token(tmp_path, monkeypatch):
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[llm]\nbase_url = "http://127.0.0.1:9/v1"\nmodel = "fixture"\n'
+        f'[plugins.local]\nenabled = true\nusers = ["{pwd.getpwuid(os.getuid()).pw_name}"]\n'
+    )
+    for variable in ("DISCORD_TOKEN", "NOTION_TOKEN", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(variable, raising=False)
+
+    for variable in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"):
+        monkeypatch.setenv(variable, str(tmp_path))
+
+    process = subprocess.Popen([sys.executable, "-m", "premura.main", "run", "--config", str(config)])
+    path = tmp_path / "premura/acp.sock"
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(5)
+            for _ in range(1000):
+                # The file exists a moment before the process listens.
+                if process.poll() is not None or client.connect_ex(str(path)) == 0:
+                    break
+
+                time.sleep(0.01)
+
+            client.sendall(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n')
+            assert json.loads(client.makefile().readline())["result"]["protocolVersion"] == 1
+    finally:
+        process.terminate()
+
+    assert process.wait(10) == 0
+    assert not path.exists()

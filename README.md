@@ -6,7 +6,7 @@
 
 # Premura
 
-Self-hosted personal agent. It saves each run, continues an interrupted run, and stops for your approval. With a local CLI and optional Discord and Notion plugins.
+Self-hosted personal agent. It saves each run, continues an interrupted run, and stops for your approval. With a local CLI and optional Discord, local socket and Notion plugins.
 
 [![Validate](https://github.com/abnertu/premura/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/premura/actions/workflows/validate.yml?query=branch%3Amain)
 [![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fabnertu%2Fpremura%2Fmain%2Fpyproject.toml&query=%24.project%5B%22requires-python%22%5D&label=Python&logo=python&logoColor=white&color=3776AB)](https://www.python.org/)
@@ -20,7 +20,8 @@ Self-hosted personal agent. It saves each run, continues an interrupted run, and
 - Saves each run in SQLite, so an interrupted run continues without a repeat of its completed tool calls.
 - Lets the model call only registered tools, with arguments that Pydantic validates.
 - Stops a run for an approval, for missing input, or when the result of an external write is unknown.
-- Takes requests from the local CLI, and from the users that you allow in one Discord channel. The Notion plugin adds task and finance tools.
+- Takes requests from the local CLI, from the users that you allow in one Discord channel, and from the accounts that you allow on a Unix socket.
+- Adds task and finance tools with the Notion plugin.
 
 ## Install
 
@@ -37,7 +38,7 @@ cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/premura/config.toml"
 ```
 
 Set `base_url` and `model` in the `[llm]` section of the configuration. Premura needs a model name that the server offers.
-The example disables both plugins, so local chat needs no Discord or Notion credentials.
+The example disables each plugin, so local chat needs no Discord or Notion credentials.
 
 Open a shell that has the command `premura`. The flake builds Premura with the Python packages of nixpkgs:
 
@@ -162,6 +163,24 @@ A start tries to continue a run only one time. So a run that breaks the service 
 A run that another version of Premura started, or that had other Notion settings, ends as `failed` instead.
 
 Messages that start with `!premura` control your own runs. The [Discord command reference](docs/reference/discord.md) lists them.
+
+### Local socket
+
+The plugin serves a program on the same machine, such as a desktop panel, over a Unix socket.
+
+1. Enable `[plugins.local]`.
+2. Set `users` to the names of the accounts that can connect.
+3. Set `XDG_RUNTIME_DIR`. The socket is `$XDG_RUNTIME_DIR/premura/acp.sock`.
+4. Run `premura run`.
+
+Each account can open the socket file. Premura asks the kernel for the account of each connection and closes one that `users` does not hold.
+This check proves the account, not the program. So each process of an allowed account can ask, and can approve its own runs.
+
+The socket needs no token. [Harness execution](docs/harness.md#the-local-socket) describes its messages, its sessions and its end.
+
+`premura run` serves each enabled transport. When one fails, the log names it, and the other one still serves.
+While the socket serves, Premura starts a failed Discord transport again. The delay grows from 5 seconds to 5 minutes.
+The process ends when the last transport ends. So without the socket, a failure of Discord ends the process.
 
 ### Notion
 
