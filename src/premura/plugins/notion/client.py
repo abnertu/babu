@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -79,13 +80,26 @@ class NotionClient:
         raise AssertionError("Unreachable request state")
 
     async def create_page(
-        self, data_source_id: str, properties: dict[str, object], children: list[dict[str, object]] | None = None
+        self, data_source_id: str, properties: Mapping[str, object], children: list[dict[str, object]] | None = None
     ) -> dict[str, Any]:
         payload: dict[str, object] = {"parent": {"data_source_id": data_source_id}, "properties": properties}
         if children:
             payload["children"] = children
 
         return await self._request("POST", "/pages", payload, writes=True)
+
+    async def retrieve_page(self, page_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/pages/{page_id}")
+
+    async def update_page(self, page_id: str, changes: dict[str, object]) -> dict[str, Any]:
+        return await self._request("PATCH", f"/pages/{page_id}", changes, writes=True)
+
+    async def retrieve_markdown(self, page_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/pages/{page_id}/markdown?markdown_version=v2")
+
+    async def update_markdown(self, page_id: str, command: str, arguments: dict[str, object]) -> dict[str, Any]:
+        payload: dict[str, object] = {"markdown_version": "v2", "type": command, command: arguments}
+        return await self._request("PATCH", f"/pages/{page_id}/markdown", payload, writes=True)
 
     async def query_data_source(self, data_source_id: str, filter_body: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         body = await self._request("POST", f"/data_sources/{data_source_id}/query", filter_body or {})

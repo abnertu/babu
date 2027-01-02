@@ -69,10 +69,11 @@ The other half stays free for the tool results of the run.
 
 ### Approval
 
-A tool with the risk `write_sensitive` or `destructive` needs an approval. The Notion tools have the risk `read` or `write_safe` and run without one.
+A tool with the risk `write_sensitive` or `destructive` needs an approval. The Notion tools that delete an item have the risk `destructive`. The other Notion tools have the risk `read` or `write_safe` and run without one.
 
 - `awaiting_approval` saves the tool call and the time limit of the approval, and does not call the tool. The text of the run shows the arguments.
 - An approval is valid for that one operation.
+- The harness calls no handler before the approval. So the arguments of a destructive tool must let the user recognize the item, and its handler compares them with the item.
 - A rejection or a late approval cancels the run. The time limit holds until the operation starts, also for an approval that was given before a restart.
 
 A run also saves a hash of the tool definitions, their risks, the settings of their plugin and the version of Premura. When one of them changed, the run ends as `failed` instead of continuing. So an old approval does not reach a new destination.
@@ -91,7 +92,7 @@ When a model response is empty, the harness asks one time for the reply, if a mo
 
 - `partial` is a final reply after a tool error.
 - `exhausted` names the limit that the run reached. It includes the context limit and the output limit that the model server reports. The receipts stay.
-- `cancelled` starts no further tool. It cannot undo an action in progress or a completed external write.
+- `cancelled` starts no further tool. It cannot undo an action in progress or a completed external write. `premura show RUN_ID --receipts` prints the old values of a change in Notion.
 
 ## Plugin contracts
 

@@ -89,7 +89,7 @@ premura cancel RUN_ID
 
 An approval applies only to the saved operation and its original arguments.
 An approval request expires after 10 minutes by default. An operation that did not start by then cancels its run.
-The bundled Notion tools run without approval. Only a tool that is registered as sensitive or destructive waits for approval.
+A Notion tool that deletes an item waits for your approval. The other Notion tools run without one, also those that change an item.
 A completed write stays completed when its run is cancelled or reaches a limit.
 A repeated delivery of the same source event returns the saved run.
 After a crash of a CLI command, `resume` works when the session lease has expired: the run timeout plus 60 seconds.
@@ -169,8 +169,20 @@ Messages that start with `!premura` control your own runs. The [Discord command 
 2. Provide `NOTION_TOKEN`.
 3. Set the data source IDs in `[plugins.notion.default.tasks]` and `[plugins.notion.default.finance]`.
 4. Give the integration access to those databases and to the databases of their relations.
+5. Give the integration the capabilities "Read content", "Insert content" and "Update content". A change and a delete need the last one.
 
 The [tool reference](docs/reference/tools.md) lists the tools that the plugin registers.
+
+Premura changes and deletes only tasks and transactions in the data sources of the principal.
+A change takes effect at once. `premura show RUN_ID --receipts` prints the old and the new value of each changed property.
+For a passage in the body of a task, it prints the old and the new text in the arguments of the call.
+An edit of a body adds only tags that format text. It adds no image, because Notion loads the address of an image without a click. It refuses a passage of a synced block, because other pages show it too.
+
+A delete moves the item to the trash of Notion, where you can restore it. Premura cannot restore it.
+The approval shows the title and the date of the item, and the amount of a transaction.
+Premura deletes nothing when one of these values differs from the item in Notion.
+It also refuses to delete an item that the same run changed. A new process does not know the changes of an earlier one.
+So this refusal does not work when `premura resume RUN_ID --approve` gives the approval.
 
 The plugin detects the properties of each database. A `properties` table overrides the detection.
 

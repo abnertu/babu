@@ -9,11 +9,12 @@ from premura.tools.registry import ToolRegistry
 from .client import NotionClient, NotionError
 from .config import NotionSettings, NotionUserDatabases
 from .finance import FinanceService
+from .pages import ChangedPages
 from .relations import RelationResolver
 from .schema import NotionSchemaCache
-from .schemas.expense import AddTransactionArgs
+from .schemas.expense import AddTransactionArgs, DeleteTransactionArgs, UpdateTransactionArgs
 from .schemas.query import GetDatabaseInfoArgs, ListTasksArgs, QueryExpensesArgs, SearchNotionArgs
-from .schemas.task import CreateTaskArgs
+from .schemas.task import CreateTaskArgs, DeleteTaskArgs, EditTaskBodyArgs, ItemArgs, UpdateTaskArgs
 from .search import NotionSearchService
 from .tasks import TaskService
 
@@ -23,6 +24,7 @@ def _create_user_services(
     resolver: RelationResolver,
     databases: NotionUserDatabases,
     schema_cache: NotionSchemaCache | None = None,
+    changed: ChangedPages | None = None,
 ) -> tuple[TaskService, FinanceService, NotionSearchService]:
     task_properties = dict(databases.tasks.properties)
     tasks = TaskService(
@@ -32,6 +34,7 @@ def _create_user_services(
         resolver,
         databases.projects.data_source_id if databases.projects else None,
         schema_cache=schema_cache,
+        changed=changed,
     )
     finance_properties = dict(databases.finance.properties)
     finance = FinanceService(
@@ -42,6 +45,7 @@ def _create_user_services(
         databases.categories.data_source_id if databases.categories else None,
         databases.accounts.data_source_id if databases.accounts else None,
         schema_cache=schema_cache,
+        changed=changed,
     )
     sources: dict[str, tuple[str, str | None]] = {
         "tasks": (databases.tasks.data_source_id, task_properties.get("title")),
@@ -65,6 +69,7 @@ class NotionPlugin:
         self.settings, self.client = settings, client
         self.schema_cache = NotionSchemaCache(client)
         self.resolver = RelationResolver(client, schema_cache=self.schema_cache)
+        self.changed = ChangedPages()
         self._services: dict[str, tuple[TaskService, FinanceService, NotionSearchService]] = {}
 
     async def close(self) -> None:
@@ -78,6 +83,7 @@ class NotionPlugin:
                 self.resolver,
                 self.settings.get_for_user(principal),
                 self.schema_cache,
+                self.changed,
             )
 
         return self._services[principal]
@@ -114,7 +120,65 @@ class NotionPlugin:
                 self.query_expenses,
                 ToolRisk.READ,
             ),
-            ("notion_search", "Search configured Notion data sources by title.", SearchNotionArgs, self.search, ToolRisk.READ),
+            (
+                "notion_search",
+                "Search configured Notion data sources by title. The result has no dates and no amounts. Before a delete, "
+                "get them from notion_list_tasks, notion_get_task or notion_query_expenses.",
+                SearchNotionArgs,
+                self.search,
+                ToolRisk.READ,
+            ),
+            (
+                "notion_get_task",
+                "Get the properties and the Markdown body of one task. `incomplete` says that the body continues after the "
+                "returned part.",
+                ItemArgs,
+                self.get_task,
+                ToolRisk.READ,
+            ),
+            (
+                "notion_update_task",
+                "Change properties of one existing task, such as its status, title or due date. Find its ID first with "
+                "notion_list_tasks or notion_search. Give only the properties that change; the others stay. "
+                "When more than one item fits the request, change none and ask the user which one.",
+                UpdateTaskArgs,
+                self.update_task,
+                ToolRisk.WRITE_SAFE,
+            ),
+            (
+                "notion_update_transaction",
+                "Change properties of one existing transaction, such as its amount or category. Find its ID first with "
+                "notion_query_expenses. Give only the properties that change; the others stay. "
+                "When more than one item fits the request, change none and ask the user which one.",
+                UpdateTransactionArgs,
+                self.update_transaction,
+                ToolRisk.WRITE_SAFE,
+            ),
+            (
+                "notion_edit_task_body",
+                "Change the body of one task: replace one passage, or add text at the end. Before a replacement, read the "
+                "body with notion_get_task in this run and copy `old` from it.",
+                EditTaskBodyArgs,
+                self.edit_task_body,
+                ToolRisk.WRITE_SAFE,
+            ),
+            (
+                "notion_delete_task",
+                "Move one task to the trash of Notion. Find the task first and copy its ID, title and due date. Call the tool "
+                "without asking the user: Premura asks for the approval. It refuses a task that this run changed.",
+                DeleteTaskArgs,
+                self.delete_task,
+                ToolRisk.DESTRUCTIVE,
+            ),
+            (
+                "notion_delete_transaction",
+                "Move one transaction to the trash of Notion. Find it first with notion_query_expenses and copy its ID, title, "
+                "date and amount. Call the tool without asking the user: Premura asks for the approval. It refuses a transaction "
+                "that this run changed.",
+                DeleteTransactionArgs,
+                self.delete_transaction,
+                ToolRisk.DESTRUCTIVE,
+            ),
             (
                 "notion_get_database_info",
                 "Inspect schema and available property options.",
@@ -145,6 +209,24 @@ class NotionPlugin:
 
     async def query_expenses(self, args: Any, context: ExecutionContext) -> ToolResult:
         return await self.services(context)[1].query(args)
+
+    async def get_task(self, args: Any, context: ExecutionContext) -> ToolResult:
+        return await self.services(context)[0].get(args)
+
+    async def update_task(self, args: Any, context: ExecutionContext) -> ToolResult:
+        return await self.services(context)[0].update(args, context.run_id)
+
+    async def edit_task_body(self, args: Any, context: ExecutionContext) -> ToolResult:
+        return await self.services(context)[0].edit_body(args, context.run_id)
+
+    async def delete_task(self, args: Any, context: ExecutionContext) -> ToolResult:
+        return await self.services(context)[0].delete(args, context.run_id)
+
+    async def update_transaction(self, args: Any, context: ExecutionContext) -> ToolResult:
+        return await self.services(context)[1].update(args, context.run_id)
+
+    async def delete_transaction(self, args: Any, context: ExecutionContext) -> ToolResult:
+        return await self.services(context)[1].delete(args, context.run_id)
 
     async def search(self, args: Any, context: ExecutionContext) -> ToolResult:
         return await self.services(context)[2].search(args)

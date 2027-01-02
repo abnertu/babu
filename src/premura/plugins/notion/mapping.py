@@ -1,61 +1,141 @@
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Container
 from datetime import date, datetime
-from decimal import Decimal
 from itertools import takewhile
 from typing import Any
 
-
-def title_property(name: str, value: str) -> dict[str, object]:
-    return {name: {"title": [{"text": {"content": value}}]}}
-
-
-def rich_text_property(name: str, value: str) -> dict[str, object]:
-    return {name: {"rich_text": [{"text": {"content": value}}]}}
+# The arguments of a call, each with the property type that it usually has and its value. None empties the property.
+# An empty type marks a value that the database cannot hold.
+Given = dict[str, tuple[str, Any]]
 
 
-def select_property(name: str, value: str) -> dict[str, object]:
-    return {name: {"select": {"name": value}}}
+def _text_items(value: str) -> list[dict[str, object]]:
+    return [{"text": {"content": value}}]
 
 
-def status_property(name: str, value: str) -> dict[str, object]:
-    return {name: {"status": {"name": value}}}
+def _option(value: str) -> dict[str, object]:
+    return {"name": value}
 
 
-def date_property(name: str, value: date | datetime) -> dict[str, object]:
-    return {name: {"date": {"start": value.isoformat()}}}
+def _period(value: tuple[date, date | None]) -> dict[str, object]:
+    start, end = value
+    period: dict[str, object] = {"start": start.isoformat()}
+    if end:
+        period["end"] = end.isoformat()
+
+    return period
 
 
-def date_range_property(name: str, start: date | datetime, end: date | datetime | None = None) -> dict[str, object]:
-    value = {"start": start.isoformat()}
-    if end is not None:
-        value["end"] = end.isoformat()
-
-    return {name: {"date": value}}
-
-
-def number_property(name: str, value: Decimal) -> dict[str, object]:
-    return {name: {"number": float(value)}}
-
-
-def relation_property(name: str, page_ids: list[str]) -> dict[str, object]:
-    return {name: {"relation": [{"id": page_id} for page_id in page_ids]}}
+_PROPERTY_FORMS: dict[str, Callable[[Any], object]] = {
+    "title": _text_items,
+    "rich_text": _text_items,
+    "select": _option,
+    "status": _option,
+    "date": _period,
+    "number": float,
+    "relation": lambda page_ids: [{"id": page_id} for page_id in page_ids],
+    "people": lambda user_ids: [{"object": "user", "id": user_id} for user_id in user_ids],
+    "multi_select": lambda values: [{"name": value} for value in values],
+}
+_LIST_TYPES = {"rich_text", "relation", "people", "multi_select"}
 
 
-def people_property(name: str, user_ids: list[str]) -> dict[str, object]:
-    return {name: {"people": [{"object": "user", "id": user_id} for user_id in user_ids]}}
+def _writable_type(kind: str, present: dict[str, Any] | None) -> str | None:
+    """Return the type that the page reports, if a value of the usual type fits it."""
+    reported = present.get("type", "") if present else None
+    if reported == kind or {reported, kind} == {"select", "status"}:
+        return reported
+
+    return None
 
 
-def multi_select_property(name: str, values: Sequence[str]) -> dict[str, object]:
-    return {name: {"multi_select": [{"name": value} for value in values]}}
+def build_properties(
+    names: dict[str, str], given: Given, page: dict[str, Any] | None = None
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Build the property of each argument, and name the arguments that the database cannot hold.
+
+    With a page, the type that it reports decides the form of a value.
+    """
+    properties: dict[str, dict[str, Any]] = {}
+    missing = []
+    for argument, (usual, value) in given.items():
+        name = names.get(argument, "")
+        kind = _writable_type(usual, page["properties"].get(name)) if page else usual
+        if not name or not kind:
+            missing.append(argument)
+        elif value is None:
+            properties[name] = {kind: [] if kind in _LIST_TYPES else None}
+        else:
+            properties[name] = {kind: _PROPERTY_FORMS[kind](value)}
+
+    return properties, missing
 
 
-def merge(*properties: dict[str, object]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for property_group in properties:
-        result.update(property_group)
+def report_not_saved(data: dict[str, object], requested: Container[str], missing: list[str]) -> None:
+    """Name the requested arguments that the database has no property for.
 
-    return result
+    Without the names, the model reports them to the user as saved.
+    """
+    if not_saved := [argument for argument in missing if argument in requested]:
+        data["not_saved"] = not_saved
+
+
+def parse_moment(value: str) -> date:
+    """Parse one date or timestamp of Notion. A timestamp becomes a `datetime`."""
+    return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
+
+
+def parse_period(value: str) -> tuple[date, date | None]:
+    """Parse a date in the form of `_date_value`."""
+    start, _, end = value.partition(" to ")
+
+    return parse_moment(start), parse_moment(end) if end else None
+
+
+def read_period(prop: dict[str, Any] | None) -> tuple[date | None, date | None]:
+    value = prop.get("date") if prop else None
+    if not value:
+        return None, None
+
+    return parse_moment(value["start"]), parse_moment(value["end"]) if value.get("end") else None
+
+
+def compact_id(value: str) -> str:
+    """Notion writes an ID with and without hyphens."""
+    return value.replace("-", "").casefold()
+
+
+def _comparable_text(items: list[dict[str, Any]]) -> str:
+    return "".join(item["plain_text"] if "plain_text" in item else item["text"]["content"] for item in items).strip()
+
+
+def _comparable_ids(items: list[dict[str, Any]]) -> set[str]:
+    return {compact_id(item["id"]) for item in items}
+
+
+_COMPARABLE_FORMS: dict[str, Callable[[Any], object]] = {
+    "title": _comparable_text,
+    "rich_text": _comparable_text,
+    "select": lambda option: option["name"],
+    "status": lambda option: option["name"],
+    "date": lambda value: read_period({"date": value}),
+    # Both sides are the nearest float of a decimal text, so 120.10 equals 120.1.
+    "number": float,
+    "relation": _comparable_ids,
+    "people": _comparable_ids,
+    "multi_select": lambda options: {option["name"] for option in options},
+}
+
+
+def same_value(present: dict[str, Any], built: dict[str, Any]) -> bool:
+    """Return whether a property of a page holds the value of a built one. Two writings of one moment are equal."""
+    kind = next(iter(built))
+    # Notion writes an empty value as null or as an empty list. Zero is a value.
+    first, second = (
+        None if value in (None, []) else _COMPARABLE_FORMS[kind](value) for value in (present.get(kind), built[kind])
+    )
+
+    return first == second
 
 
 def filter_body(filters: list[dict[str, Any]]) -> dict[str, Any]:
@@ -236,13 +316,3 @@ def _rich_text(value: str) -> list[dict[str, object]]:
         result.append({"type": "text", "text": {"content": value[position:]}})
 
     return result or [{"type": "text", "text": {"content": ""}}]
-
-
-def report_not_saved(data: dict[str, object], requested: dict[str, object], names: dict[str, str], saved: dict[str, Any]) -> None:
-    """Name the requested arguments that the database has no property for.
-
-    Without the names, the model reports them to the user as saved.
-    """
-    missing = [argument for argument, value in requested.items() if value and names.get(argument) not in saved]
-    if missing:
-        data["not_saved"] = missing

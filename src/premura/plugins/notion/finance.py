@@ -1,23 +1,27 @@
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
-from premura.plugins.notion.schemas.expense import AddExpenseArgs, AddTransactionArgs
+from premura.plugins.notion.schemas.expense import (
+    AddExpenseArgs,
+    AddTransactionArgs,
+    DeleteTransactionArgs,
+    TransactionProperties,
+    UpdateTransactionArgs,
+)
 from premura.plugins.notion.schemas.query import QueryExpensesArgs
 from premura.plugins.notion.schemas.task import RelationRef
 from premura.schemas.common import ToolResult
 
 from .client import NotionClient, NotionError
 from .mapping import (
-    date_property,
+    Given,
+    build_properties,
     extract_page_properties,
     filter_body,
-    merge,
-    number_property,
-    relation_property,
+    parse_period,
     report_not_saved,
-    rich_text_property,
-    select_property,
-    title_property,
 )
+from .pages import DELETED, ChangedPages, DataSourcePages
 from .relations import RelationResolver, name_relations, relation_target
 
 if TYPE_CHECKING:
@@ -34,6 +38,7 @@ class FinanceService:
         category_data_source_id: str | None = None,
         account_data_source_id: str | None = None,
         schema_cache: "NotionSchemaCache | None" = None,
+        changed: ChangedPages | None = None,
     ) -> None:
         self.client, self.data_source_id = client, data_source_id
         self.properties = dict(properties or {})
@@ -41,6 +46,7 @@ class FinanceService:
         self.category_data_source_id = category_data_source_id
         self.account_data_source_id = account_data_source_id
         self.schema_cache = schema_cache
+        self.pages = DataSourcePages(client, data_source_id, schema_cache, changed)
 
     async def _get_properties(self) -> dict[str, str]:
         if self.schema_cache:
@@ -51,44 +57,63 @@ class FinanceService:
 
         return fallback
 
+    @staticmethod
+    def _names(p: dict[str, str]) -> dict[str, str]:
+        """Return the property name of each argument."""
+        return {"title": "Item Name", "amount": "Amount", "date": "Date"} | p
+
     async def _reference(
-        self, property_name: str, reference: RelationRef, configured: str | None, default_title: str
-    ) -> dict[str, object]:
-        """Write a reference as a relation, or as an option when the property has no related data source."""
-        target = await relation_target(self.schema_cache, self.data_source_id, property_name, configured)
-        if not target:
-            return select_property(property_name, reference.name or reference.id or "")
+        self, argument: str, reference: RelationRef | None, names: dict[str, str], present: dict[str, Any]
+    ) -> tuple[str, Any]:
+        """Resolve a reference to a relation, or to an option when the property has no related data source."""
+        name = names.get(argument, "")
+        # The type of the present page wins over the settings.
+        kind = present.get(name, {}).get("type")
+        if not reference:
+            return kind or "select", None
 
-        if not self.resolver:
-            return {}
+        target = None if kind == "select" else await self._target(argument, names)
+        if not name or (target and not self.resolver):
+            return "", reference
 
-        title = await self.schema_cache.get_title_property_name(target) if self.schema_cache else default_title
-        related = await self.resolver.resolve(target, title, reference)
+        if not target or not self.resolver:
+            return "select", reference.name or reference.id
 
-        return relation_property(property_name, [related.id])
+        title = await self.schema_cache.get_title_property_name(target) if self.schema_cache else f"{argument.capitalize()} Name"
+
+        return "relation", [(await self.resolver.resolve(target, title, reference)).id]
+
+    async def _target(self, argument: str, names: dict[str, str]) -> str | None:
+        configured = self.category_data_source_id if argument == "category" else self.account_data_source_id
+        return await relation_target(self.schema_cache, self.data_source_id, names.get(argument), configured)
+
+    async def _given(
+        self,
+        args: TransactionProperties,
+        names: dict[str, str],
+        present: dict[str, Any] | None = None,
+        cleared: Collection[str] = (),
+    ) -> Given:
+        """Return the value of each argument that the call gives or clears."""
+        values: Given = {
+            "title": ("title", args.title),
+            "amount": ("number", args.amount),
+            "date": ("date", (args.date, None) if args.date else None),
+            "type": ("select", getattr(args, "type", "Expense")),
+            "category": await self._reference("category", args.category, names, present or {}),
+            "account": await self._reference("account", args.account, names, present or {}),
+        }
+
+        return {name: (kind, value) for name, (kind, value) in values.items() if value or name in cleared}
 
     async def add(self, args: AddExpenseArgs, external_id: str | None = None) -> ToolResult:
         try:
-            p = await self._get_properties()
-            properties = merge(
-                title_property(p.get("title", "Item Name"), args.title),
-                number_property(p.get("amount", "Amount"), args.amount),
-                date_property(p.get("date", "Date"), args.date),
-            )
-            if p.get("type"):
-                properties.update(select_property(p["type"], getattr(args, "type", "Expense")))
+            names = self._names(await self._get_properties())
+            given = await self._given(args, names)
+            if external_id:
+                given["external_id"] = ("rich_text", external_id)
 
-            if args.category and p.get("category"):
-                properties.update(
-                    await self._reference(p["category"], args.category, self.category_data_source_id, "Category Name")
-                )
-
-            if args.account and p.get("account"):
-                properties.update(await self._reference(p["account"], args.account, self.account_data_source_id, "Account Name"))
-
-            if external_id and p.get("external_id"):
-                properties.update(rich_text_property(p["external_id"], external_id))
-
+            properties, missing = build_properties(names, given)
             page = await self.client.create_page(self.data_source_id, properties)
             data: dict[str, object] = {
                 "expense_id": page.get("id", ""),
@@ -96,8 +121,7 @@ class FinanceService:
                 "amount": str(args.amount),
                 "date": args.date.isoformat(),
             }
-            requested = args.model_dump(include={"category", "account", "type"}, exclude_defaults=True)
-            report_not_saved(data, requested, p, properties)
+            report_not_saved(data, args.model_dump(exclude_defaults=True), missing)
 
             return ToolResult.ok(data)
         except NotionError as exc:
@@ -107,14 +131,53 @@ class FinanceService:
         result = await self.add(args)
         return result
 
+    async def update(self, args: UpdateTransactionArgs, run_id: str) -> ToolResult:
+        try:
+            page = await self.pages.find(str(args.id))
+            names = self._names(await self._get_properties())
+            given = await self._given(args, names, page["properties"], args.clear)
+            properties, missing = build_properties(names, given, page)
+            relations = {
+                names[argument]: await self._target(argument, names)
+                for argument in ("category", "account")
+                if argument in given and argument in names
+            }
+            data = {"expense_id": page["id"], **await self.pages.update(page, properties, relations, run_id)}
+            report_not_saved(data, given, missing)
+
+            return ToolResult.ok(data)
+        except NotionError as exc:
+            return exc.result()
+
+    async def delete(self, args: DeleteTransactionArgs, run_id: str) -> ToolResult:
+        try:
+            names = self._names(await self._get_properties())
+            expected: Given = {
+                "title": ("title", args.title.strip() or None),
+                "date": ("date", parse_period(args.date)),
+                "amount": ("number", args.amount),
+            }
+            await self.pages.delete(str(args.id), names, expected, run_id)
+
+            return ToolResult.ok(
+                {
+                    "expense_id": str(args.id),
+                    "title": args.title,
+                    "date": args.date,
+                    "amount": str(args.amount),
+                    **DELETED,
+                }
+            )
+        except NotionError as exc:
+            return exc.result()
+
     async def query(self, args: QueryExpensesArgs) -> ToolResult:
         try:
             p = await self._get_properties()
             body = {"page_size": args.limit, **filter_body(_transaction_filters(args, p))}
             pages = await self.client.query_data_source(self.data_source_id, body)
             category, account = p.get("category"), p.get("account")
-            categories = await relation_target(self.schema_cache, self.data_source_id, category, self.category_data_source_id)
-            accounts = await relation_target(self.schema_cache, self.data_source_id, account, self.account_data_source_id)
+            categories, accounts = await self._target("category", p), await self._target("account", p)
             expenses = []
             for page in pages:
                 item = extract_page_properties(page)
