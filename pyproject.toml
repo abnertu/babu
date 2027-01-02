@@ -2,7 +2,7 @@
 name = "premura"
 version = "0.3.0"
 description = "Self-hosted personal agent. It saves each run, continues an interrupted run, and stops for your approval. With a local CLI and optional Discord, local socket and Notion plugins."
-license = "MIT"
+license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [

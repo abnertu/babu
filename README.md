@@ -233,4 +233,4 @@ Move that file away to start with an empty database.
 
 ## License
 
-[MIT](LICENSE)
+Copyright (C) 2026 abner. [GPL-3.0-or-later](LICENSE).

@@ -83,7 +83,7 @@
         ];
         meta = {
           inherit (project) description;
-          license = lib.licenses.mit;
+          license = lib.licenses.gpl3Plus;
           mainProgram = "premura";
         };
       };
