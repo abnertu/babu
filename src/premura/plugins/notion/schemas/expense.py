@@ -31,8 +31,8 @@ class TransactionProperties(StrictModel):
     title: Title | None = None
     amount: Amount | None = None
     date: TransactionDate | None = None
-    category: RelationRef | None = Field(default=None, description="Category name (e.g. 餐飲, 娛樂) or RelationRef")
-    account: RelationRef | None = Field(default=None, description="Account name (e.g. 現金, 信用卡) or RelationRef")
+    category: RelationRef | None = Field(default=None, description="Category name (e.g. 餐飲, 娛樂).")
+    account: RelationRef | None = Field(default=None, description="Account name (e.g. 現金, 信用卡).")
 
     @field_validator("title")
     @classmethod
@@ -59,9 +59,7 @@ class AddTransactionArgs(AddExpenseArgs):
 
 class UpdateTransactionArgs(TransactionProperties, ItemArgs):
     type: TransactionType | None = None
-    clear: list[Literal["category", "account"]] = Field(
-        default_factory=list, description="Properties to empty. Do not also give a new value for them."
-    )
+    clear: list[Literal["category", "account"]] = Field(default_factory=list, description="Properties to empty")
 
     @model_validator(mode="after")
     def validate_clear(self) -> "UpdateTransactionArgs":

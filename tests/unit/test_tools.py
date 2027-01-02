@@ -93,6 +93,7 @@ def test_tool_parameters_are_flat_and_describe_their_constraints():
                 "anyOf": [{"type": "number", "exclusiveMinimum": 0}, {"type": "string", "pattern": "^x$"}],
                 "description": "Price.",
             },
+            "title": {"type": "string", "minLength": 1, "title": "Title"},
             "note": {"anyOf": [{"type": "string", "maxLength": 5}, {"type": "null"}], "default": None, "title": "Note"},
             "due": {
                 "anyOf": [{"type": "string", "format": "date"}, {"type": "string", "format": "date-time"}, {"type": "null"}],
@@ -110,19 +111,20 @@ def test_tool_parameters_are_flat_and_describe_their_constraints():
         "properties": {
             "color": {"type": "string", "enum": ["red", "blue"], "description": "Paint. A color."},
             "escaped": {"type": "string", "const": "fixed", "enum": ["fixed"]},
-            "amount": {"type": "number", "exclusiveMinimum": 0, "description": 'Price. Constraints: {"exclusiveMinimum": 0}'},
-            "note": {"type": "string", "maxLength": 5, "description": 'Constraints: {"maxLength": 5}', "title": "Note"},
+            "amount": {"type": "number", "exclusiveMinimum": 0, "description": "Price. Constraints: exclusiveMinimum 0"},
+            "title": {"type": "string", "minLength": 1},
+            "note": {"type": "string", "maxLength": 5, "description": "Constraints: maxLength 5"},
             "due": {
                 "type": "string",
                 "anyOf": [
-                    {"type": "string", "format": "date", "description": 'Constraints: {"format": "date"}'},
-                    {"type": "string", "format": "date-time", "description": 'Constraints: {"format": "date-time"}'},
+                    {"type": "string", "format": "date"},
+                    {"type": "string", "format": "date-time"},
                 ],
             },
             "mixed": {"anyOf": [{"type": "integer"}, {"type": "string"}]},
             "nothing": {"type": "null", "anyOf": [{"type": "null"}], "default": None},
             "required_nullable": nullable,
-            "tags": {"type": "array", "items": color, "maxItems": 2, "description": 'Constraints: {"maxItems": 2}'},
+            "tags": {"type": "array", "items": color, "maxItems": 2, "description": "Constraints: maxItems 2"},
         },
         "required": ["color", "required_nullable"],
     }

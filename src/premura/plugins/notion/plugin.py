@@ -130,26 +130,24 @@ class NotionPlugin:
             ),
             (
                 "notion_get_task",
-                "Get the properties and the Markdown body of one task. `incomplete` says that the body continues after the "
-                "returned part.",
+                "Get the properties and the Markdown body of one task. `incomplete` says that the body continues.",
                 ItemArgs,
                 self.get_task,
                 ToolRisk.READ,
             ),
             (
                 "notion_update_task",
-                "Change properties of one existing task, such as its status, title or due date. Find its ID first with "
-                "notion_list_tasks or notion_search. Give only the properties that change; the others stay. "
-                "When more than one item fits the request, change none and ask the user which one.",
+                "Change properties of one task, such as its status or due date. Find its ID first with notion_list_tasks "
+                "or notion_search. Give only the properties that change. When more than one item fits the request, change "
+                "none and ask the user.",
                 UpdateTaskArgs,
                 self.update_task,
                 ToolRisk.WRITE_SAFE,
             ),
             (
                 "notion_update_transaction",
-                "Change properties of one existing transaction, such as its amount or category. Find its ID first with "
-                "notion_query_expenses. Give only the properties that change; the others stay. "
-                "When more than one item fits the request, change none and ask the user which one.",
+                "Change properties of one transaction. Find its ID first with notion_query_expenses. Give only the "
+                "properties that change. When more than one item fits the request, change none and ask the user.",
                 UpdateTransactionArgs,
                 self.update_transaction,
                 ToolRisk.WRITE_SAFE,
@@ -157,24 +155,24 @@ class NotionPlugin:
             (
                 "notion_edit_task_body",
                 "Change the body of one task: replace one passage, or add text at the end. Before a replacement, read the "
-                "body with notion_get_task in this run and copy `old` from it.",
+                "body with notion_get_task in this run.",
                 EditTaskBodyArgs,
                 self.edit_task_body,
                 ToolRisk.WRITE_SAFE,
             ),
             (
                 "notion_delete_task",
-                "Move one task to the trash of Notion. Find the task first and copy its ID, title and due date. Call the tool "
-                "without asking the user: Premura asks for the approval. It refuses a task that this run changed.",
+                "Move one task to the trash of Notion. Find it first and copy its values. Do not ask the user: Premura "
+                "asks for the approval. It refuses a task that this run changed.",
                 DeleteTaskArgs,
                 self.delete_task,
                 ToolRisk.DESTRUCTIVE,
             ),
             (
                 "notion_delete_transaction",
-                "Move one transaction to the trash of Notion. Find it first with notion_query_expenses and copy its ID, title, "
-                "date and amount. Call the tool without asking the user: Premura asks for the approval. It refuses a transaction "
-                "that this run changed.",
+                "Move one transaction to the trash of Notion. Find it first with notion_query_expenses and copy its "
+                "values. Do not ask the user: Premura asks for the approval. It refuses a transaction that this run "
+                "changed.",
                 DeleteTransactionArgs,
                 self.delete_transaction,
                 ToolRisk.DESTRUCTIVE,

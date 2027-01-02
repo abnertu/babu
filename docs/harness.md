@@ -107,6 +107,8 @@ Premura simplifies the schema for model templates that show only simple types:
 - It replaces each local reference with its target and writes a fixed value as an enum.
 - It omits null from an optional argument. The model leaves the argument out instead. A required argument that can be null keeps null.
 - It repeats limits, such as `maxLength`, in the description.
+- It does not repeat a `format` or a minimum length of 1. Name the format in the description of the argument, such as `YYYY-MM-DD`.
+- It omits the titles that Pydantic derives from the names.
 - It keeps recursive and external references, and it downloads no schema.
 
 Pydantic validates each call against the original schema.

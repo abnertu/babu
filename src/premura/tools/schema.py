@@ -1,6 +1,5 @@
 """Build canonical argument shapes that simple tool templates can display."""
 
-import json
 from typing import Any, cast
 
 CONSTRAINTS = (
@@ -14,7 +13,6 @@ CONSTRAINTS = (
     "maxItems",
     "multipleOf",
     "pattern",
-    "format",
 )
 
 
@@ -44,7 +42,13 @@ class _Simplifier:
         if "$ref" in value:
             return self._expand(value, active)
 
-        result = _select_declared_type({key: self.visit(item, active) for key, item in value.items() if key != "$defs"})
+        # Pydantic derives each title from the name. A property that is named `title` is a schema, not a text.
+        kept = {
+            key: self.visit(item, active)
+            for key, item in value.items()
+            if key != "$defs" and not (key == "title" and isinstance(item, str))
+        }
+        result = _select_declared_type(kept)
         if "const" in result:
             result["enum"] = [result["const"]]
 
@@ -90,10 +94,14 @@ def _select_declared_type(schema: dict[str, Any]) -> dict[str, Any]:
 
 def _describe_constraints(schema: dict[str, Any]) -> None:
     constraints = {key: schema[key] for key in CONSTRAINTS if key in schema}
+    if constraints.get("minLength") == 1:
+        # A model expects that a text has content, so this limit tells it nothing.
+        del constraints["minLength"]
+
     if not constraints:
         return
 
-    note = "Constraints: " + json.dumps(constraints, ensure_ascii=False)
+    note = "Constraints: " + ", ".join(f"{key} {limit}" for key, limit in constraints.items())
     description = str(schema.get("description", ""))
     if note not in description:
         schema["description"] = (description + " " + note).strip()

@@ -20,8 +20,8 @@ class ListTasksArgs(StrictModel):
 
 
 class QueryExpensesArgs(StrictModel):
-    start_date: date | None = None
-    end_date: date | None = None
+    start_date: date | None = Field(default=None, description="Earliest date, inclusive (YYYY-MM-DD)")
+    end_date: date | None = Field(default=None, description="Latest date, inclusive (YYYY-MM-DD)")
     type: TransactionType | None = None
     limit: int = Field(default=20, ge=1, le=100)
     start_cursor: str | None = None

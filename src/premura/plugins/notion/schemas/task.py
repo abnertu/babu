@@ -34,11 +34,11 @@ Moment = Annotated[date | datetime | None, BeforeValidator(_read_moment)]
 
 class ItemArgs(StrictModel):
     # The ID becomes a part of a URL, so only a UUID passes.
-    id: UUID = Field(description="ID of the item, from a tool result of this run")
+    id: UUID = Field(description="ID from a tool result of this run")
 
 
 class RelationRef(StrictModel):
-    """Provide exactly one relation id or name, never both."""
+    """Give `id` or `name`, not both."""
 
     id: str | None = Field(default=None, min_length=1)
     name: str | None = Field(default=None, min_length=1, max_length=500)
@@ -230,7 +230,7 @@ class UpdateTaskArgs(TaskProperties, ItemArgs):
             "recur_days",
             "description",
         ]
-    ] = Field(default_factory=list, description="Properties to empty. Do not also give a new value for them.")
+    ] = Field(default_factory=list, description="Properties to empty")
 
     def cleared(self) -> set[str]:
         """Return the arguments whose properties become empty."""
@@ -256,19 +256,18 @@ class EditTaskBodyArgs(ItemArgs):
         default=None,
         min_length=1,
         max_length=2000,
-        description="Exact passage to replace, copied from the body that notion_get_task returned in this run. "
-        "It must occur only one time in the body.",
+        description="Exact passage to replace, copied from notion_get_task. It must occur only one time in the body.",
     )
     new: str | None = Field(
         default=None,
         max_length=20000,
-        description="Markdown that replaces `old`. Separate blocks with an empty line. An empty text removes the passage.",
+        description="Markdown that replaces `old`, with an empty line between blocks. An empty text removes the passage.",
     )
     append: str | None = Field(
         default=None,
         min_length=1,
         max_length=20000,
-        description="Markdown to add at the end of the body. Separate blocks with an empty line. Give it without `old` and `new`.",
+        description="Markdown to add at the end, with an empty line between blocks. Give it without `old` and `new`.",
     )
 
     @model_validator(mode="after")
@@ -285,8 +284,7 @@ class DeleteTaskArgs(ItemArgs):
     title: str = Field(max_length=2000, description="Present title of the task")
     # The model sees only the text type. With a null beside it, a small model also wrote "None" and an empty text.
     due: ShownDate | None = Field(
-        description="Present due date, copied as the tool result shows it, with its time and end. "
-        "Write `none` when the task has no due date.",
+        description="Present due date, copied as the tool result shows it, or `none`.",
         json_schema_extra={"type": "string"},
     )
 
