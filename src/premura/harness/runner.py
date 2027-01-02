@@ -281,6 +281,46 @@ class RunRunner:
 
         return state
 
+    async def abort(self, request: RunRequest, work: asyncio.Task[RunState] | None = None) -> RunState | None:
+        """Cancel the run of a request at once, also inside a model call or a tool call.
+
+        `work` is the task of its `start` or `resume`. This call does not wait for it, because a tool can ignore its
+        cancellation. The store runs the statements in order, so the receipts are complete. A run that ended first keeps its result. The text of a
+        cancelled run names each completed write and each write with an unknown result. Return None when the
+        request has no run.
+        """
+        if work is not None:
+            work.cancel()
+
+        state = await self.store.by_event(request.source, request.event_id, request.principal_id)
+        if state is None:
+            return None
+
+        state = await self.cancel(state.id, request.principal_id)
+        if state.status == RunStatus.CANCELLED and (actions := await self._actions(state.id)):
+            state.content = f"Cancelled. {actions}"
+            await self.store.explain(state)
+
+        return state
+
+    async def _actions(self, run_id: str) -> str:
+        """Name the writes of a run that changed something or that can have changed something."""
+        completed, unknown = await self.store.write_outcomes(run_id)
+        parts = []
+        if completed:
+            parts.append(f"Completed actions: {', '.join(completed)}.")
+
+        if unknown:
+            parts.append(f"Actions with an unknown result: {', '.join(unknown)}. Check them before you ask again.")
+
+        return " ".join(parts)
+
+    async def expire(self, run_id: str, principal_id: str) -> RunState:
+        """Cancel a run whose approval came to its time limit."""
+        state = await self.store.get(run_id, principal_id)
+
+        return await self._expire(state, None) if state.status == RunStatus.AWAITING_APPROVAL else state
+
     async def _finish(self, state: RunState, status: RunStatus, content: str, sink: EventSink | None) -> RunState:
         state.status, state.content = status, content
         try:
@@ -565,7 +605,15 @@ class RunRunner:
             state.failed_tools += 1
 
         await self.store.save(state)
-        await self._emit(state, "ToolFinished", sink, operation_id=operation, tool=call.name, success=result.success)
+        await self._emit(
+            state,
+            "ToolFinished",
+            sink,
+            operation_id=operation,
+            tool=call.name,
+            success=result.success,
+            requires_input=result.requires_input,
+        )
 
     async def _request_input(self, state: RunState, result: ToolResult, sink: EventSink | None) -> None:
         # Close the rest of the assistant's batch without executing actions before clarification.

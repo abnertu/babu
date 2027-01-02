@@ -11,7 +11,15 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import uuid4
 
-from premura.harness.models import TERMINAL_STATUSES, UNFINISHED_STATUSES, RunEvent, RunState, RunStatus, UndeliveredRun
+from premura.harness.models import (
+    TERMINAL_STATUSES,
+    UNFINISHED_STATUSES,
+    RunEvent,
+    RunRequest,
+    RunState,
+    RunStatus,
+    UndeliveredRun,
+)
 from premura.schemas.common import ToolResult
 
 # Raise the number with each change of a table, or of a field name or a field type of RunState or ToolResult.
@@ -237,6 +245,23 @@ class RunStore:
 
         return await self.get(run_id, principal_id)
 
+    async def explain(self, state: RunState) -> None:
+        """Save the text of a cancelled run. `save` refuses each change of such a run."""
+        await self.database.execute(
+            "UPDATE runs SET state_json = ? WHERE id = ? AND status = ?", state.model_dump_json(), state.id, RunStatus.CANCELLED
+        )
+
+    async def open_requests(self, source: str) -> list[RunRequest]:
+        """Return the requests of a transport whose runs are in work or wait for their owner."""
+        statuses = (*UNFINISHED_STATUSES, RunStatus.AWAITING_APPROVAL, RunStatus.AWAITING_INPUT)
+        result = await self.database.execute(
+            f"SELECT * FROM runs WHERE source = ? AND status IN ({', '.join('?' * len(statuses))}) ORDER BY rowid",
+            source,
+            *statuses,
+        )
+
+        return [self._state(row).request for row in result.rows]
+
     async def list_runs(self, principal_id: str, limit: int = 20) -> list[RunState]:
         result = await self.database.execute(
             "SELECT * FROM runs WHERE principal_id = ? ORDER BY updated_at DESC LIMIT ?", principal_id, limit
@@ -350,6 +375,20 @@ class RunStore:
             if row["writes"] and row["status"] == "completed"
         ]
 
+    async def write_outcomes(self, run_id: str) -> tuple[list[str], list[str]]:
+        """Return the tools of the writes that succeeded, and of those with an unknown result, in order."""
+        completed, unknown = [], []
+        for row in await self._executions(run_id):
+            if not row["writes"]:
+                continue
+
+            if row["status"] != "completed":
+                unknown.append(row["tool_name"])
+            elif ToolResult.model_validate_json(row["result_json"]).success:
+                completed.append(row["tool_name"])
+
+        return completed, unknown
+
     async def receipts(self, run_id: str, principal_id: str) -> list[dict[str, object]]:
         await self.get(run_id, principal_id)
 
@@ -391,8 +430,12 @@ class RunStore:
     async def release(self, owner: str) -> None:
         await self.database.execute("DELETE FROM session_leases WHERE owner = ?", owner)
 
-    async def clear_leases(self, principal_prefix: str) -> None:
-        """Forget the leases of one kind of principal. Only its transport calls this, before it serves."""
+    async def clear_leases(self, principal_prefix: str, session_prefix: str = "") -> None:
+        """Forget the leases of one kind of principal and session. Only its transport calls this, before it serves."""
         await self.database.execute(
-            "DELETE FROM session_leases WHERE substr(principal_id, 1, length(?)) = ?", principal_prefix, principal_prefix
+            "DELETE FROM session_leases WHERE substr(principal_id, 1, length(?)) = ? AND substr(session_id, 1, length(?)) = ?",
+            principal_prefix,
+            principal_prefix,
+            session_prefix,
+            session_prefix,
         )
