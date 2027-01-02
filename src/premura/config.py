@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from premura.texts import Language
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -42,6 +44,13 @@ class HarnessSettings(StrictModel):
     instructions_path: Annotated[
         Path | None, Field(description="UTF-8 file that replaces the bundled response preferences. Premura reads it at startup.")
     ] = None
+    language: Annotated[
+        Language,
+        Field(
+            description="Language of the fixed texts that Premura sends to Discord and to the local socket, such as an approval "
+            "or an error. It does not change the language of the model. A saved run keeps its text."
+        ),
+    ] = "en"
     output_conversion: Annotated[
         Literal["s2t", "s2tw", "s2hk"] | None,
         Field(description="OpenCC conversion for each reply sentence that contains Simplified-only characters."),

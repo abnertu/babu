@@ -3,6 +3,8 @@ from typing import Any
 
 import httpx
 
+from premura.texts import Text
+
 from .models import AssistantResponse, Message, ToolCall, ToolDefinition
 
 
@@ -11,7 +13,11 @@ class LLMUnavailable(Exception):
 
 
 class LLMLimitReached(LLMUnavailable):
-    """The request or its answer exceeds a size limit of the server. The message is for the user."""
+    """The request or its answer exceeds a size limit of the server. The text is for a person."""
+
+    def __init__(self, text: Text) -> None:
+        super().__init__(text.english)
+        self.text = text
 
 
 class LLMClient:
@@ -58,7 +64,7 @@ class LLMClient:
         try:
             response = await self._client.post(f"{self.base_url}/chat/completions", json=payload)
             if response.status_code == httpx.codes.BAD_REQUEST and _exceeds_context(response):
-                raise LLMLimitReached("Context size limit reached.")
+                raise LLMLimitReached(Text.CONTEXT_LIMIT)
 
             response.raise_for_status()
             body = response.json()
@@ -69,7 +75,7 @@ class LLMClient:
         try:
             choice = body["choices"][0]
             if choice.get("finish_reason") == "length":
-                raise LLMLimitReached("The model reached its output limit or the end of its context.")
+                raise LLMLimitReached(Text.OUTPUT_LIMIT)
 
             if choice.get("finish_reason") == "content_filter":
                 raise ValueError("Incomplete model response")

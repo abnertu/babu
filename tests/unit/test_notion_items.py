@@ -157,9 +157,10 @@ async def notion(tmp_path):
         registry = ToolRegistry()
         NotionPlugin(settings, NotionClient("synthetic", client=http, retry_delay=0)).register(registry)
 
-        async def run(*calls, approve=True):
+        async def run(*calls, approve=True, language="en"):
             script = Script(calls)
-            runner = RunRunner(script, registry, ToolExecutor(registry, Policy()), RunStore(database), HarnessSettings())
+            settings = HarnessSettings(language=language)
+            runner = RunRunner(script, registry, ToolExecutor(registry, Policy()), RunStore(database), settings)
             state = await runner.start(
                 RunRequest(principal_id=OWNER, session_id="s", source="fixture", event_id=str(len(fake.requests)), content="go")
             )
@@ -485,3 +486,18 @@ async def test_body_edit_refuses_a_passage_with_a_file(notion):
     _, [result] = await notion.run(("notion_edit_task_body", {"id": TASK, "old": old, "new": "photo"}))
     assert notion.writes == []
     assert result["error_code"] == "FILE_LINK"
+
+
+@pytest.mark.parametrize(
+    ("name", "question", "for_model"),
+    [
+        ("parking", "找不到這個名稱的項目：parking", "No item has the name: parking"),
+        ("food", "有多個項目符合這個名稱：food、Food", "More than one item has this name: food, Food"),
+    ],
+)
+async def test_question_about_a_name_has_the_language_of_its_reader(notion, name, question, for_model):
+    notion.pages["double"] = page("double", CATEGORIES, {"Name": text("title", "Food")})
+    call = ("notion_update_transaction", {"id": TRANSACTION, "category": {"name": name}})
+    state, _ = await notion.run(call, language="zh-TW")
+    assert (state.status, state.content) == (RunStatus.AWAITING_INPUT, question)
+    assert json.loads(state.messages[-1].content)["error_message"] == for_model

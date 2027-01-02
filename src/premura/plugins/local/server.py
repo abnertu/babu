@@ -12,6 +12,7 @@ from premura import __version__
 from premura.harness.models import RunEvent, RunRequest, RunState, RunStatus
 from premura.harness.runner import RunRunner
 from premura.harness.store import CANCELLED
+from premura.texts import Text, sentences
 
 from .config import LocalSettings
 from .protocol import (
@@ -171,6 +172,12 @@ class Connection:
             request, session.request, session.waiting = session.request, None, None
             await self.harness.abort(request)
 
+    def _text(self, text: Text, **values: object) -> str:
+        return text.of(self.harness.settings.language, **values)
+
+    def _with_run(self, text: str, state: RunState) -> str:
+        return sentences(self.harness.settings.language, text, self._text(Text.RUN_ID, run=state.id))
+
     async def _request(self, call: Call, request_id: int) -> None:
         if self._initialized == (call.method == "initialize"):
             raise RpcError(ErrorCode.INVALID_REQUEST, "Send initialize one time, before each other request")
@@ -209,11 +216,11 @@ class Connection:
 
         text = "\n\n".join(block.text for block in params.prompt)
         if not text.strip():
-            raise RpcError(ErrorCode.INVALID_PARAMS, "The prompt is empty")
+            raise RpcError(ErrorCode.INVALID_PARAMS, self._text(Text.PROMPT_EMPTY))
 
         limit = self.harness.settings.max_input_chars
         if len(text) > limit:
-            raise RpcError(ErrorCode.INVALID_PARAMS, f"The prompt has more than {limit} characters")
+            raise RpcError(ErrorCode.INVALID_PARAMS, self._text(Text.PROMPT_TOO_LONG, limit=limit))
 
         waiting, session.waiting = session.waiting, None
         if waiting is None or session.request is None:
@@ -247,7 +254,9 @@ class Connection:
             response = encode_error(turn.request_id, error)
         except Exception as exc:
             logger.warning("local_request_failed category=%s", type(exc).__name__)
-            response = encode_error(turn.request_id, RpcError(ErrorCode.INTERNAL, f"Request failed ({type(exc).__name__})"))
+            response = encode_error(
+                turn.request_id, RpcError(ErrorCode.INTERNAL, self._text(Text.REQUEST_FAILED_BY, category=type(exc).__name__))
+            )
 
         # The next prompt can arrive before the panel has read all of the response.
         self._turn = None
@@ -288,7 +297,7 @@ class Connection:
             turn.session.request = None
             await self.harness.abort(turn.request)
 
-            raise RpcError(ErrorCode.INTERNAL, f"The arguments of {call.name} are too large to show. Run: {state.id}")
+            raise RpcError(ErrorCode.INTERNAL, self._with_run(self._text(Text.ARGUMENTS_TOO_LARGE, tool=call.name), state))
 
         turn.announced.add(operation)
         answer = asyncio.get_running_loop().create_future()
@@ -353,7 +362,7 @@ class Connection:
             session.request = None
 
         if state.status not in STOP_REASONS:
-            raise RpcError(ErrorCode.INTERNAL, f"{state.content} Run: {state.id}")
+            raise RpcError(ErrorCode.INTERNAL, self._with_run(state.content, state))
 
         # A cancelled run has its own text only when it has something to report.
         if state.content != CANCELLED:

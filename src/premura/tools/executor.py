@@ -4,6 +4,7 @@ from pydantic import ValidationError
 
 from premura.harness.models import ExecutionContext
 from premura.schemas.common import ToolResult
+from premura.texts import Text
 
 from .base import ToolRisk
 from .policy import Policy
@@ -23,7 +24,7 @@ class ToolExecutor:
         except ToolNotFound:
             return ToolResult.fail("UNKNOWN_TOOL", f"Unknown tool: {name}")
         except ValidationError:
-            return ToolResult.fail("INVALID_ARGUMENTS", "Tool arguments do not match its schema", requires_input=True)
+            return ToolResult.fail("INVALID_ARGUMENTS", Text.INVALID_ARGUMENTS.english, requires_input=True)
 
         decision = self.policy.evaluate(tool)
         if not decision.allowed:

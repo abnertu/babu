@@ -11,6 +11,7 @@ from premura.plugins.discord import bot
 from premura.plugins.discord.bot import DiscordPlugin
 from premura.plugins.discord.config import DiscordSettings
 from premura.plugins.discord.handler import MessageAuthorizer, render_run
+from premura.texts import Text, UserError
 
 LOADING = PartialEmoji(name="premura_working", id=1, animated=True)
 
@@ -43,7 +44,7 @@ def test_authorizer_checks_all_discord_dimensions():
 @pytest.mark.parametrize("status", RunStatus)
 def test_rendered_run_names_its_status(status):
     request = RunRequest(principal_id="discord:1", session_id="3:2", source="discord", event_id="1", content="hello")
-    text = render_run(RunState(id="run", request=request, status=status, content="Reply")).lower()
+    text = render_run(RunState(id="run", request=request, status=status, content="Reply"), "en").lower()
     words = {
         RunStatus.AWAITING_APPROVAL: "approval required",
         RunStatus.AWAITING_INPUT: "input required",
@@ -341,7 +342,7 @@ async def test_cancelled_request_reports_finished_send_failure(caplog):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("error", "reply"),
-    [(ValueError("Run not found"), "Run not found"), (OSError("private detail"), "Request failed. Check the run trace.")],
+    [(UserError(Text.RUN_NOT_FOUND), "Run not found"), (OSError("private detail"), "Request failed. Check the run trace.")],
 )
 async def test_failed_request_explains_only_the_known_errors(error, reply):
     harness = AsyncMock()

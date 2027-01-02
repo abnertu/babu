@@ -12,6 +12,7 @@ from premura.harness.store import Database, RunStore, SessionBusyError
 from premura.llm.client import LLMLimitReached
 from premura.llm.models import AssistantResponse, ToolCall
 from premura.schemas.common import StrictModel, ToolResult
+from premura.texts import Text
 from premura.tools.base import RegisteredTool, ToolRisk
 from premura.tools.executor import ToolExecutor
 from premura.tools.policy import Policy
@@ -470,7 +471,7 @@ async def test_server_size_limit_exhausts_the_run_and_keeps_receipts(database):
     class LimitedLLM(ScriptedLLM):
         async def chat(self, messages, tools):
             if not self.responses:
-                raise LLMLimitReached("Context size limit reached.")
+                raise LLMLimitReached(Text.CONTEXT_LIMIT)
 
             return await super().chat(messages, tools)
 

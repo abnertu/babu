@@ -616,3 +616,23 @@ async def test_stop_closes_the_connection_without_a_response(service, connect):
 
     await asyncio.wait({service.task})
     assert (await service.run()).status == RunStatus.CANCELLED
+
+
+async def test_panel_shows_the_configured_language(tmp_path):
+    service = Service(tmp_path)
+    await service.start(language="zh-TW", max_input_chars=20)
+    try:
+        panel = await Panel.connect(service.path)
+        await panel.call("initialize", protocolVersion=1)
+        panel.id = await panel.session()
+        service.script = [calls("create"), calls("hang")]
+        await panel.prompt()
+        await service.tool_entered.wait()
+        await panel.cancel()
+        text, _, _ = await panel.turn()
+        assert text == "已取消。已完成的操作：create。結果不明的操作：hang。請先確認結果，再重新提出要求。"
+        await panel.prompt("x" * 21)
+        assert (await panel.read())["error"]["message"] == "訊息超過 20 個字元。"
+        panel.close()
+    finally:
+        await service.stop()

@@ -9,6 +9,8 @@ model = "Qwen4-35B-A3B"
 # timezone = "Asia/Taipei"
 # instructions_path = "~/.config/premura/instructions.md"
 # output_conversion = "s2tw"
+# Language of approvals, errors and other fixed texts in Discord and the panel: "en" or "zh-TW".
+# language = "en"
 
 # Enable only the plugins you need. Disabled plugins require no credentials.
 [plugins.discord]

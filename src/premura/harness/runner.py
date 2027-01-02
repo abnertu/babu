@@ -28,6 +28,7 @@ from premura.llm.client import LLMLimitReached
 from premura.llm.models import Message, ToolCall, ToolDefinition
 from premura.llm.protocol import ChatClient
 from premura.schemas.common import ToolResult
+from premura.texts import QUESTIONS, Text, UserError, sentences
 from premura.tools.base import ToolRisk
 from premura.tools.executor import ToolExecutor
 from premura.tools.registry import ToolNotFound, ToolRegistry
@@ -105,6 +106,16 @@ class RunRunner:
         if working:
             await asyncio.wait(working)
 
+    def _text(self, text: Text, **values: object) -> str:
+        return text.of(self.settings.language, **values)
+
+    def _question(self, result: ToolResult) -> str:
+        """Return the question of a tool result for the owner of the run."""
+        if text := QUESTIONS.get(result.error_code or ""):
+            return self._text(text, **(result.data or {}))
+
+        return result.error_message or self._text(Text.CLARIFY)
+
     async def _emit(self, state: RunState, kind: str, sink: EventSink | None, **data: object) -> None:
         event = await self.store.event(state.id, kind, data)
         logger.info("run_event run_id=%s kind=%s", state.id, kind)
@@ -116,7 +127,7 @@ class RunRunner:
 
     async def start(self, request: RunRequest, sink: EventSink | None = None) -> RunState:
         if len(request.content) > self.settings.max_input_chars:
-            raise ValueError("Input exceeds configured size limit")
+            raise UserError(Text.INPUT_TOO_LONG)
 
         async with self._work():
             # A stop can end the wait for an earlier run. The saved request is then answered after the next start.
@@ -124,7 +135,7 @@ class RunRunner:
             state = await self.store.by_event(request.source, request.event_id, request.principal_id)
             assert state is not None
             if state.request.session_id != request.session_id or state.request.content != request.content:
-                raise ValueError("Source event was reused with different input")
+                raise UserError(Text.EVENT_REUSED)
 
             try:
                 async with self._session(request.principal_id, request.session_id):
@@ -228,11 +239,11 @@ class RunRunner:
                     return state
 
                 if state.status == RunStatus.OUTCOME_UNKNOWN:
-                    raise ValueError("External outcome is unknown; inspect the operation before starting a new run")
+                    raise UserError(Text.CHECK_OUTCOME_FIRST)
 
                 if state.status == RunStatus.AWAITING_APPROVAL:
                     if approved is None:
-                        raise ValueError("Approval decision required")
+                        raise UserError(Text.DECISION_REQUIRED)
 
                     if not approved:
                         return await self.cancel(run_id, principal_id)
@@ -261,11 +272,11 @@ class RunRunner:
             await self._emit(state, "ApprovalGranted", sink, operation_id=operation)
         elif state.status == RunStatus.AWAITING_INPUT:
             if not content or len(content) > self.settings.max_input_chars:
-                raise ValueError("A clarification within the input size limit is required")
+                raise UserError(Text.ANSWER_REQUIRED)
 
             state.messages.append(Message(role="user", content=content))
         elif approved is not None or content is not None:
-            raise ValueError("Run is not waiting for this input")
+            raise UserError(Text.NOT_WAITING)
 
     async def cancel(self, run_id: str, principal_id: str) -> RunState:
         # A run in work can see its new state before this call returns.
@@ -298,22 +309,22 @@ class RunRunner:
 
         state = await self.cancel(state.id, request.principal_id)
         if state.status == RunStatus.CANCELLED and (actions := await self._actions(state.id)):
-            state.content = f"Cancelled. {actions}"
+            state.content = sentences(self.settings.language, self._text(Text.STATUS_CANCELLED), *actions)
             await self.store.explain(state)
 
         return state
 
-    async def _actions(self, run_id: str) -> str:
+    async def _actions(self, run_id: str) -> list[str]:
         """Name the writes of a run that changed something or that can have changed something."""
         completed, unknown = await self.store.write_outcomes(run_id)
         parts = []
         if completed:
-            parts.append(f"Completed actions: {', '.join(completed)}.")
+            parts.append(self._text(Text.COMPLETED_ACTIONS, names=completed))
 
         if unknown:
-            parts.append(f"Actions with an unknown result: {', '.join(unknown)}. Check them before you ask again.")
+            parts.append(self._text(Text.UNKNOWN_ACTIONS, names=unknown))
 
-        return " ".join(parts)
+        return parts
 
     async def expire(self, run_id: str, principal_id: str) -> RunState:
         """Cancel a run whose approval came to its time limit."""
@@ -351,13 +362,13 @@ class RunRunner:
             # start and resume return the cancelled run.
             raise
         except TimeoutError:
-            status, content = RunStatus.EXHAUSTED, "Run time budget exhausted; inspect completed actions."
+            status, text = RunStatus.EXHAUSTED, Text.TIME_LIMIT
             if await self._uncertain_write(state):
-                status, content = RunStatus.OUTCOME_UNKNOWN, "Run deadline interrupted a write; verify its external outcome."
+                status, text = RunStatus.OUTCOME_UNKNOWN, Text.WRITE_OVER_TIME
 
-            return await self._finish(state, status, content, sink)
+            return await self._finish(state, status, self._text(text), sink)
         except LLMLimitReached as exc:
-            return await self._finish(state, RunStatus.EXHAUSTED, str(exc), sink)
+            return await self._finish(state, RunStatus.EXHAUSTED, self._text(exc.text), sink)
         except asyncio.CancelledError:
             await self._emit(state, "RunInterrupted", None)
             raise
@@ -365,13 +376,11 @@ class RunRunner:
             category = type(exc).__name__
             logger.warning("run_failed run_id=%s category=%s", state.id, category)
             if await self._uncertain_write(state):
-                return await self._finish(
-                    state, RunStatus.OUTCOME_UNKNOWN, "An interrupted write requires external verification.", sink
-                )
+                return await self._finish(state, RunStatus.OUTCOME_UNKNOWN, self._text(Text.WRITE_INTERRUPTED), sink)
 
             await self._emit(state, "RunError", sink, category=category)
 
-            return await self._finish(state, RunStatus.FAILED, f"Run failed ({category}). Inspect its event trace.", sink)
+            return await self._finish(state, RunStatus.FAILED, self._text(Text.RUN_FAILED, category=category), sink)
         finally:
             state.elapsed_seconds = elapsed()
             with suppress(RunCancelled):
@@ -383,17 +392,17 @@ class RunRunner:
             return await self._finish(
                 state,
                 RunStatus.OUTCOME_UNKNOWN,
-                "An earlier write requires external verification before any continuation.",
+                self._text(Text.EARLIER_WRITE),
                 sink,
             )
 
         remaining = self.settings.run_timeout_seconds - state.elapsed_seconds
         if remaining <= 0:
-            return await self._finish(state, RunStatus.EXHAUSTED, "Run time budget exhausted.", sink)
+            return await self._finish(state, RunStatus.EXHAUSTED, self._text(Text.NO_TIME_LEFT), sink)
 
         async with asyncio.timeout(remaining):
             if state.toolset_id != self.registry.fingerprint():
-                return await self._finish(state, RunStatus.FAILED, "Tool configuration changed; start a new run.", sink)
+                return await self._finish(state, RunStatus.FAILED, self._text(Text.TOOLS_CHANGED), sink)
 
             stopped = False
             while not stopped:
@@ -410,12 +419,12 @@ class RunRunner:
     async def _ask_model(self, state: RunState, sink: EventSink | None) -> bool:
         """Call the model once. Return whether the run stops."""
         if state.model_calls >= self.settings.max_model_calls:
-            await self._finish(state, RunStatus.EXHAUSTED, "Model call budget exhausted. Completed actions are preserved.", sink)
+            await self._finish(state, RunStatus.EXHAUSTED, self._text(Text.MODEL_CALL_LIMIT), sink)
             return True
 
         definitions = self.registry.definitions()
         if _context_chars(state.messages, definitions) > self.settings.max_context_chars:
-            await self._finish(state, RunStatus.EXHAUSTED, "Context size limit reached.", sink)
+            await self._finish(state, RunStatus.EXHAUSTED, self._text(Text.CONTEXT_LIMIT), sink)
             return True
 
         state.model_calls += 1
@@ -462,7 +471,7 @@ class RunRunner:
             reply = self._converter.convert(reply)
 
         status = RunStatus.PARTIAL if state.failed_tools else RunStatus.COMPLETED
-        await self._finish(state, status, reply or "Completed.", sink)
+        await self._finish(state, status, reply or self._text(Text.COMPLETED), sink)
 
         return True
 
@@ -481,9 +490,7 @@ class RunRunner:
         while state.cursor < len(state.pending_calls):
             await self._raise_if_cancelled(state)
             if state.tool_calls >= self.settings.max_tool_calls:
-                await self._finish(
-                    state, RunStatus.EXHAUSTED, "Tool call budget exhausted. Completed actions are preserved.", sink
-                )
+                await self._finish(state, RunStatus.EXHAUSTED, self._text(Text.TOOL_CALL_LIMIT), sink)
                 return True
 
             call = state.pending_calls[state.cursor]
@@ -553,9 +560,8 @@ class RunRunner:
 
     async def _request_approval(self, state: RunState, call: ToolCall, operation: str, sink: EventSink | None) -> None:
         state.status = RunStatus.AWAITING_APPROVAL
-        state.content = (
-            f"Approval required for {call.name}.\nArguments:\n{json.dumps(call.arguments, ensure_ascii=False, indent=2)}"
-        )
+        arguments = json.dumps(call.arguments, ensure_ascii=False, indent=2)
+        state.content = self._text(Text.APPROVAL, tool=call.name, arguments=arguments)
         state.approval_expires_at = time.time() + self.settings.approval_ttl_seconds
         await self.store.save(state)
         await self._emit(state, "ApprovalRequested", sink, operation_id=operation, tool=call.name, arguments=call.arguments)
@@ -568,7 +574,7 @@ class RunRunner:
         return await self._finish(
             state,
             RunStatus.CANCELLED,
-            "The approval expired before the operation started. Completed actions are preserved.",
+            self._text(Text.APPROVAL_EXPIRED),
             sink,
         )
 
@@ -590,7 +596,7 @@ class RunRunner:
 
     async def _report_unknown(self, state: RunState, call: ToolCall, operation: str, sink: EventSink | None) -> None:
         state.status = RunStatus.OUTCOME_UNKNOWN
-        state.content = f"Operation {operation} needs external outcome verification."
+        state.content = self._text(Text.OPERATION_UNKNOWN, operation=operation)
         await self.store.save(state)
         await self._emit(state, "OutcomeUnknown", sink, operation_id=operation, tool=call.name)
 
@@ -628,6 +634,6 @@ class RunRunner:
 
         state.pending_calls, state.cursor = [], 0
         state.status = RunStatus.AWAITING_INPUT
-        state.content = result.error_message or "Please clarify the tool arguments."
+        state.content = self._question(result)
         await self.store.save(state)
         await self._emit(state, "InputRequested", sink)

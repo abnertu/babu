@@ -12,6 +12,7 @@ A kind of table shows its settings at its first appearance. The later ones have 
 | `harness.timezone` | string | `"Asia/Taipei"` | IANA time zone of dates and of the calendar in the prompt. |
 | `harness.state_dir` | path | `$XDG_STATE_HOME/premura, or ~/.local/state/premura` | Directory of the SQLite state. It can start with `~`. |
 | `harness.instructions_path` | path | none | UTF-8 file that replaces the bundled response preferences. Premura reads it at startup. |
+| `harness.language` | `en`, `zh-TW` | `"en"` | Language of the fixed texts that Premura sends to Discord and to the local socket, such as an approval or an error. It does not change the language of the model. A saved run keeps its text. |
 | `harness.output_conversion` | `s2t`, `s2tw`, `s2hk` | none | OpenCC conversion for each reply sentence that contains Simplified-only characters. |
 | `harness.instructions_max_bytes` | integer, more than 0, at most 1048576 | `32768` | Size limit of the preferences file. |
 | `harness.max_model_calls` | integer, more than 0, at most 100 | `6` | Model calls of one run. |

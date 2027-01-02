@@ -125,6 +125,9 @@ The bundled [response preferences](src/premura/harness/default_preferences.md) t
 `harness.output_conversion` converts each reply sentence that contains Simplified-only characters to Traditional Chinese.
 Other sentences stay unchanged.
 
+`harness.language` selects English (`en`, the default) or Traditional Chinese (`zh-TW`) for the fixed texts of Premura in Discord and on the local socket.
+These are, for example, approvals, errors and the end of a run. The CLI prints its own texts in English, but a saved run keeps the language that it was saved in.
+
 ## Plugins
 
 Plugins are trusted Python code that ships with Premura. The configuration enables each plugin explicitly.

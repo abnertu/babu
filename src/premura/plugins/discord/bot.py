@@ -21,7 +21,7 @@ from premura.harness.models import (
     UndeliveredRun,
 )
 from premura.harness.runner import RunRunner, RunSettledError
-from premura.harness.store import SessionBusyError
+from premura.texts import Text, UserError
 
 from .config import DiscordSettings
 from .handler import PREFIX, MessageAuthorizer, is_cancel, render_run, run_command
@@ -32,7 +32,6 @@ LOADING_PATH = Path(__file__).resolve().parents[2] / "assets/loading.gif"
 # Discord keeps the image of an emoji that exists, so a new image needs a new name.
 LOADING_NAME = "premura_working"
 THINKING_WAIT_SECONDS = 10.0
-REPEAT = "Sent again after a restart. It can be a repeat."
 SEPARATE_NOTICES = 3
 IDS_OF_ONE_MESSAGE = 50
 
@@ -120,11 +119,17 @@ class DiscordPlugin(commands.Bot):
                 continue
 
             if run.state.status not in UNFINISHED_STATUSES:
-                await self._deliver(channel, run.state, f"{REPEAT}\n{render_run(run.state)}")
+                await self._deliver(channel, run.state, f"{self._text(Text.REPEAT)}\n{self._render(run.state)}")
             elif run.state.request.principal_id in self._owners() and not await self._continue(channel, run):
                 skipped.append(run.state)
 
         await self._announce(channel, skipped)
+
+    def _text(self, text: Text, **values: object) -> str:
+        return text.of(self.harness.settings.language, **values)
+
+    def _render(self, state: RunState) -> str:
+        return render_run(state, self.harness.settings.language)
 
     def _owners(self) -> set[str]:
         return {f"discord:{user}" for user in self.settings.owner_user_ids}
@@ -157,7 +162,7 @@ class DiscordPlugin(commands.Bot):
             if state.status in TERMINAL_STATUSES:
                 self._continued.add(state.id)
 
-            await self._deliver(channel, state, render_run(state))
+            await self._deliver(channel, state, self._render(state))
 
         return True
 
@@ -179,14 +184,14 @@ class DiscordPlugin(commands.Bot):
         """Name the interrupted runs that wait for a decision of their owner."""
         if len(skipped) <= SEPARATE_NOTICES:
             for state in skipped:
-                await self._deliver(channel, state, f"A restart interrupted this run. Use `!premura resume {state.id}`.")
+                await self._deliver(channel, state, self._text(Text.INTERRUPTED, run=state.id))
 
             return
 
         for states in batched(skipped, IDS_OF_ONE_MESSAGE, strict=False):
             ids = "\n".join(state.id for state in states)
             try:
-                await channel.send(f"A restart interrupted these runs. Use `!premura resume <run-id>`.\n{ids}")
+                await channel.send(self._text(Text.INTERRUPTED_RUNS, runs=ids))
                 for state in states:
                     await self.harness.store.mark_delivered(state)
             except Exception as exc:
@@ -252,12 +257,12 @@ class DiscordPlugin(commands.Bot):
             if waited or cancelled:
                 return "", None
 
-            return render_run(state), state
-        except (ValueError, RuntimeError, SessionBusyError) as exc:
-            return str(exc), None
+            return self._render(state), state
+        except UserError as exc:
+            return exc.of(self.harness.settings.language), None
         except Exception:
             logger.warning("discord_request_failed")
-            return "Request failed. Check the run trace.", None
+            return self._text(Text.REQUEST_FAILED), None
 
     async def _replace_thinking(self, thinking: asyncio.Task[Any], content: str) -> bool:
         if not await self._settle(thinking):

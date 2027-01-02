@@ -51,7 +51,7 @@ class Service:
     def __init__(self, path, risk=ToolRisk.READ):
         self.path, self.risk, self.channel = path, risk, Channel()
         self.model_calls, self.tool_calls, self.tool = [], 0, self.succeed
-        self.found, self.fetched = True, False
+        self.found, self.fetched, self.language = True, False, "en"
 
     async def succeed(self):
         return ToolResult.ok()
@@ -77,7 +77,8 @@ class Service:
         registry.register(RegisteredTool("task", "Work", Args, self.handler, self.risk))
         self.store = RunStore(self.database)
         await self.store.clear_leases("discord:")
-        self.harness = RunRunner(self, registry, ToolExecutor(registry, Policy()), self.store, HarnessSettings())
+        settings = HarnessSettings(language=self.language)
+        self.harness = RunRunner(self, registry, ToolExecutor(registry, Policy()), self.store, settings)
         self.connect()
 
     def connect(self):
@@ -483,3 +484,26 @@ async def test_command_does_not_reach_the_run_of_another_owner(service):
     await service.plugin.on_message(other)
     assert service.channel.sent == ["Run not found"]
     assert (await service.store.get("run", "discord:1")).status == RunStatus.AWAITING_INPUT
+
+
+async def test_owner_reads_the_configured_language(service):
+    service.risk, service.language = ToolRisk.WRITE_SENSITIVE, "zh-TW"
+    await service.restart()
+    await service.plugin.on_message(message("question", service.channel))
+    (state,) = await service.store.list_runs("discord:1")
+    await service.plugin.on_message(message("!premura resume", service.channel))
+    await service.plugin.on_message(message(f"!premura resume {state.id}", service.channel))
+    await service.plugin.on_message(message(f"!premura cancel {state.id}", service.channel))
+    approval, usage, error, cancelled = service.channel.sent
+    assert f"`!premura approve {state.id}` 核准" in approval
+    assert "task 需要核准。" in approval
+    assert usage.startswith("請使用下列指令：`!premura show RUN_ID`、")
+    assert error == "請先決定是否核准。"
+    assert cancelled == f"已取消。\n執行編號：{state.id}\n\n這次執行已取消。已完成的操作不會復原。"
+
+
+async def test_saved_run_keeps_the_language_of_its_text(service):
+    await run_of_state(service, RunStatus.FAILED, content="Saved text")
+    service.language = "zh-TW"
+    (text,) = await service.restart()
+    assert text == "服務重新啟動後再次傳送，內容可能重複。\n執行失敗。\n執行編號：run\n\nSaved text"

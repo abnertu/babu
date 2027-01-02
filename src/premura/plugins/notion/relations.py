@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from premura.plugins.notion.schemas.task import RelationRef
+from premura.texts import QUESTIONS
 
 from .client import NotionClient, NotionError
 
@@ -10,7 +11,10 @@ if TYPE_CHECKING:
 
 
 class RelationResolutionError(NotionError):
-    pass
+    """A name without exactly one page. The text is for the model, and the data fills the question to a person."""
+
+    def __init__(self, code: str, **data: object) -> None:
+        super().__init__(code, QUESTIONS[code].of("en", **data), data=data)
 
 
 @dataclass(frozen=True)
@@ -45,11 +49,10 @@ class RelationResolver:
         matches = [(str(page.get("id", "")), _title(page, prop_name)) for page in pages]
         matches = [(page_id, name) for page_id, name in matches if name.casefold() == reference.name.casefold()]
         if not matches:
-            raise RelationResolutionError("RELATION_NOT_FOUND", f"找不到 relation：{reference.name}")
+            raise RelationResolutionError("RELATION_NOT_FOUND", name=reference.name)
 
         if len(matches) > 1:
-            names = "、".join(name for _, name in matches[:5])
-            raise RelationResolutionError("RELATION_AMBIGUOUS", f"Relation 不唯一：{names}")
+            raise RelationResolutionError("RELATION_AMBIGUOUS", names=[name for _, name in matches[:5]])
 
         return ResolvedRelation(*matches[0])
 

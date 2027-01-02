@@ -3,6 +3,8 @@ from typing import Any, NamedTuple
 
 from premura.harness.models import UNFINISHED_STATUSES, EventSink, RunState, RunStatus
 from premura.harness.runner import RunRunner
+from premura.harness.store import CANCELLED
+from premura.texts import Language, Text, UserError
 
 PREFIX = "!premura "
 
@@ -54,8 +56,8 @@ async def run_command(text: str, runner: RunRunner, principal: str, sink: EventS
     name, run_id, details = [*text.split(maxsplit=2), "", "", ""][:3]
     command = COMMANDS.get(name)
     if command is None or not run_id or ("DETAILS" in command.arguments and not details):
-        usage = ", ".join(f"`{PREFIX}{name} {command.arguments}`" for name, command in COMMANDS.items())
-        raise ValueError(f"Use one of these commands: {usage}.")
+        usage = [f"`{PREFIX}{name} {command.arguments}`" for name, command in COMMANDS.items()]
+        raise UserError(Text.USAGE, commands=usage)
 
     return await command.execute(runner, run_id, principal, details, sink)
 
@@ -74,22 +76,29 @@ class MessageAuthorizer:
         )
 
 
-def render_run(state: RunState) -> str:
-    if state.status in UNFINISHED_STATUSES:
-        return f"The run is {state.status}. If the service restarted, use `!premura resume {state.id}`.\nRun: {state.id}"
+_STATUS_TEXTS = {
+    RunStatus.QUEUED: Text.STATUS_QUEUED,
+    RunStatus.RUNNING: Text.STATUS_RUNNING,
+    RunStatus.AWAITING_APPROVAL: Text.STATUS_APPROVAL,
+    RunStatus.AWAITING_INPUT: Text.STATUS_INPUT,
+    RunStatus.OUTCOME_UNKNOWN: Text.STATUS_UNKNOWN,
+    RunStatus.PARTIAL: Text.STATUS_PARTIAL,
+    RunStatus.CANCELLED: Text.STATUS_CANCELLED,
+    RunStatus.EXHAUSTED: Text.STATUS_EXHAUSTED,
+    RunStatus.FAILED: Text.STATUS_FAILED,
+}
 
-    content = state.content or "Completed."
+
+def render_run(state: RunState, language: Language) -> str:
+    content = state.content or Text.COMPLETED.of(language)
     if state.status == RunStatus.COMPLETED:
         return content
 
-    prefix = {
-        RunStatus.AWAITING_APPROVAL: f"Approval required. Use `!premura approve {state.id}` or `!premura cancel {state.id}`.",
-        RunStatus.AWAITING_INPUT: f"Input required. Use `!premura answer {state.id} <details>`.",
-        RunStatus.OUTCOME_UNKNOWN: "External outcome is unknown. Inspect the operation before retrying.",
-        RunStatus.PARTIAL: "Partially completed; inspect the tool results.",
-        RunStatus.CANCELLED: "Cancelled.",
-        RunStatus.EXHAUSTED: "Execution limit reached.",
-        RunStatus.FAILED: "Failed.",
-    }[state.status]
+    lines = f"{_STATUS_TEXTS[state.status].of(language, run=state.id)}\n{Text.RUN_ID.of(language, run=state.id)}"
+    if state.status in UNFINISHED_STATUSES:
+        return lines
 
-    return f"{prefix}\nRun: {state.id}\n\n{content}"
+    if content == CANCELLED:
+        content = Text.RUN_CANCELLED.of(language)
+
+    return f"{lines}\n\n{content}"

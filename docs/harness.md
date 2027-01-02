@@ -77,6 +77,14 @@ The socket speaks a subset of version 1 of the [Agent Client Protocol](https://a
 Premura does not wait for a tool that does not stop. The result of its write is then unknown.
 The text of the cancelled run names each completed write, and each write with an unknown result.
 
+## Texts and languages
+
+`src/premura/texts.py` holds each fixed text that a person reads, in English and in Traditional Chinese. `harness.language` selects one for all transports.
+A run saves its text in that language. A later change of the setting does not change a saved text.
+
+Texts for the model stay in English. So a tool result with a question has an English `error_message`.
+`QUESTIONS` names the text for the person by the error code of the result, and its `data` fills the text. Without an entry, the person gets the `error_message`.
+
 ## Session history
 
 A new run receives the recent turns of its session that ended as `completed` or `partial`. A turn is the input, the completed writes with their results, and the reply.

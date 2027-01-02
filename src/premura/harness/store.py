@@ -21,6 +21,7 @@ from premura.harness.models import (
     UndeliveredRun,
 )
 from premura.schemas.common import ToolResult
+from premura.texts import Text, UserError
 
 # Raise the number with each change of a table, or of a field name or a field type of RunState or ToolResult.
 # The store converts nothing: it refuses a file with another number.
@@ -66,11 +67,13 @@ TABLES = (
         PRIMARY KEY (principal_id, session_id)
     ) STRICT""",
 )
-CANCELLED = "Run cancelled. Already completed external actions are preserved."
+# `_state` sets this text for a cancelled run without an own text. A transport shows it in its language.
+CANCELLED = Text.RUN_CANCELLED.english
 
 
-class SessionBusyError(Exception):
-    pass
+class SessionBusyError(UserError):
+    def __init__(self) -> None:
+        super().__init__(Text.SESSION_BUSY)
 
 
 class RunCancelled(Exception):
@@ -180,7 +183,7 @@ class RunStore:
     async def get(self, run_id: str, principal_id: str) -> RunState:
         rows = (await self.database.execute("SELECT * FROM runs WHERE id = ? AND principal_id = ?", run_id, principal_id)).rows
         if not rows:
-            raise ValueError("Run not found")
+            raise UserError(Text.RUN_NOT_FOUND)
 
         return self._state(rows[0])
 
@@ -190,7 +193,7 @@ class RunStore:
             return None
 
         if rows[0]["principal_id"] != principal_id:
-            raise ValueError("Event belongs to another principal")
+            raise UserError(Text.EVENT_OF_ANOTHER)
 
         return self._state(rows[0])
 
@@ -423,7 +426,7 @@ class RunStore:
             raise
 
         if result.changed != 1:
-            raise SessionBusyError("Session is active in another process; retry after its lease expires")
+            raise SessionBusyError
 
         return owner
 

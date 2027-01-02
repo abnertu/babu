@@ -14,7 +14,7 @@ from premura import __version__
 from premura.bootstrap import database_path, open_harness, open_store
 from premura.config import ApplicationConfig, config_directory, default_config_path
 from premura.harness.runner import RunRunner
-from premura.harness.store import RunStore, SessionBusyError, check_schema
+from premura.harness.store import RunStore, check_schema
 from premura.plugins.cli import principal_id, progress, request
 from premura.plugins.discord.config import DiscordSecrets, DiscordSettings
 from premura.plugins.loader import PluginConfiguration
@@ -245,7 +245,7 @@ def main() -> None:
         asyncio.run(execute(args, config, env_file))
     except sqlite3.Error:
         argument_parser.error("Cannot access the Premura state database")
-    except (ValueError, OSError, SessionBusyError) as exc:
+    except (ValueError, OSError) as exc:
         # Pydantic errors hide input values; environment-file contents and tokens are never logged.
         argument_parser.error(str(exc))
 

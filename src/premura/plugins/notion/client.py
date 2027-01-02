@@ -9,14 +9,16 @@ from premura.schemas.common import ToolResult
 
 
 class NotionError(Exception):
-    def __init__(self, code: str, message: str, *, outcome_unknown: bool = False) -> None:
+    def __init__(self, code: str, message: str, *, outcome_unknown: bool = False, data: dict[str, object] | None = None) -> None:
         super().__init__(message)
-        self.code, self.outcome_unknown = code, outcome_unknown
+        self.code, self.outcome_unknown, self.data = code, outcome_unknown, data
 
     def result(self) -> ToolResult:
-        return ToolResult.fail(
-            self.code,
-            str(self),
+        return ToolResult(
+            success=False,
+            data=self.data,
+            error_code=self.code,
+            error_message=str(self),
             outcome_unknown=self.outcome_unknown,
             requires_input=self.code in {"RELATION_NOT_FOUND", "RELATION_AMBIGUOUS"},
         )
